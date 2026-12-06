@@ -31,7 +31,7 @@ from .models.flow_map import add_flow_map_args
 from .weather_dataset import WeatherDataModule
 from .sparse_attention import INTRA_LAYER_TYPES
 from .attention_sites import SITE_CHOICES
-from .bipartite_attention import EDGE_MODES
+from .bipartite_attention import BACKENDS, EDGE_MODES
 
 
 MODELS = {
@@ -254,6 +254,30 @@ def main(input_args=None):
         choices=EDGE_MODES,
         help="How edge features enter attention at --attention_sites: added "
         "to keys and values, or as a per-head score bias (default: key_value)",
+    )
+    parser.add_argument(
+        "--attention_backend",
+        type=str,
+        default="scatter",
+        choices=BACKENDS,
+        help="Implementation of the attention aggregation at "
+        "--attention_sites. All compute the same function (results differ "
+        "only by rounding): scatter (gather per edge + index_add), csr "
+        "(edges sorted by receiver, "
+        "segment reductions), padded (dense padded neighbour rows) "
+        "(default: scatter)",
+    )
+    parser.add_argument(
+        "--cache_graph_embeddings",
+        action="store_true",
+        help="GraphEFM: without gradients (validation, test, forecasting), "
+        "embed the static graph once instead of for every step and ensemble "
+        "member. Same values; recomputed after every weight change",
+    )
+    parser.add_argument(
+        "--attention_compile",
+        action="store_true",
+        help="Wrap the attention aggregation in torch.compile (same function)",
     )
     parser.add_argument(
         "--output_std",

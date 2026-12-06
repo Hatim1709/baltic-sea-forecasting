@@ -11,6 +11,9 @@ layers are kept by default, and that data and gradients flow through all
 sites.
 """
 
+# Standard library
+import copy
+
 # Third-party
 import pytest
 import torch
@@ -389,3 +392,143 @@ def test_attention_sites_need_heads(graph):
         graph, attention_sites=("prior.up",), attention_heads=None
     )
     assert type(decoder.g2m_gnn) is FlexibleNet
+
+
+@pytest.fixture
+def single_parent_graph():
+    """
+    Like the Njord cluster graph: every fine mesh node has exactly one parent
+    (so the down edges give one edge per receiver) and every grid node reads
+    from exactly one mesh node (m2g). g2m, up and the rings keep several
+    edges per receiver.
+    """
+    up = [(i, i * 3 // 5) for i in range(5)]
+    return {
+        "g2m": edges([(i, i // 2) for i in range(N_GRID)]),
+        "m2g": edges([(i // 2, i) for i in range(N_GRID)]),
+        "m2m": [ring(5), ring(3)],
+        "up": [edges(up)],
+        "down": [edges([(j, i) for i, j in up])],
+    }
+
+
+def force_general_path(model):
+    """Copy of model whose attention layers never take the single-edge path."""
+    general = copy.deepcopy(model)
+    for module in general.modules():
+        if isinstance(module, BipartiteEdgeAttention):
+            module.single_edge = False
+    return general
+
+
+def leaves(inputs):
+    emb = inputs["graph_emb"]
+    tensors = {"grid": inputs["grid"], "latent": inputs["latent"]}
+    for key, value in emb.items():
+        value = value if isinstance(value, list) else [value]
+        for i, tensor in enumerate(value):
+            tensors[f"{key}[{i}]"] = tensor
+    return tensors
+
+
+@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
+@pytest.mark.parametrize("submodel", ["decoder", "prior", "encoder"])
+def test_single_edge_sites_are_exact(single_parent_graph, edge_mode, submodel):
+    """
+    With all sites on attention, the single-edge sites (decoder down and m2g
+    here) take the fast path. Outputs and every gradient must be bitwise
+    equal to running all layers through the general attention path, and every
+    trainable parameter must still get a gradient (DDP).
+    """
+    config = {"attention_sites": ("all",), "attention_edge_mode": edge_mode}
+    if submodel == "decoder":
+        model = make_decoder(single_parent_graph, **config)
+        fast_layers = [model.m2g_gnn, model.mesh_down_gnns[0]]
+    else:
+        model = make_encoder(single_parent_graph, submodel, **config)
+        fast_layers = []
+    for module in model.modules():
+        if isinstance(module, BipartiteEdgeAttention):
+            assert module.single_edge == any(module is f for f in fast_layers)
+    general = force_general_path(model)
+
+    def step(net):
+        inputs = make_inputs(single_parent_graph)
+        if submodel == "decoder":
+            mean, std = run_decoder(net, inputs)
+            loss = mean.square().mean() + std.mean()
+            out = (mean, std)
+        else:
+            dist = net(inputs["grid"], graph_emb=inputs["graph_emb"])
+            loss = dist.mean.square().mean() + dist.stddev.mean()
+            out = (dist.mean, dist.stddev)
+        loss.backward()
+        return out, leaves(inputs)
+
+    out_fast, in_fast = step(model)
+    out_general, in_general = step(general)
+    for a, b in zip(out_fast, out_general):
+        assert torch.equal(a, b)
+    for name, tensor in in_fast.items():
+        other = in_general[name].grad
+        if tensor.grad is None:
+            assert other is None, name
+        else:
+            assert torch.equal(tensor.grad, other), name
+
+    general_params = dict(general.named_parameters())
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue  # frozen query/key layers of the single-edge sites
+        assert param.grad is not None, name
+        assert torch.equal(param.grad, general_params[name].grad), name
+
+
+@pytest.mark.parametrize("backend", ["csr", "padded"])
+@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
+@pytest.mark.parametrize("submodel", ["decoder", "prior", "encoder"])
+def test_backends_compute_the_same_model(graph, backend, edge_mode, submodel):
+    """
+    --attention_backend only changes the implementation: with all sites on
+    attention, outputs and all gradients equal the default backend up to
+    rounding, and every parameter still gets a gradient (DDP).
+    """
+    config = {"attention_sites": ("all",), "attention_edge_mode": edge_mode}
+
+    def build(**extra):
+        if submodel == "decoder":
+            return make_decoder(graph, **config, **extra)
+        return make_encoder(graph, submodel, **config, **extra)
+
+    default, other = build(), build(attention_backend=backend)
+    for module in other.modules():
+        if isinstance(module, BipartiteEdgeAttention):
+            assert module.backend == backend
+
+    def step(net):
+        inputs = make_inputs(graph)
+        if submodel == "decoder":
+            mean, std = run_decoder(net, inputs)
+            out = (mean, std)
+        else:
+            dist = net(inputs["grid"], graph_emb=inputs["graph_emb"])
+            out = (dist.mean, dist.stddev)
+        (out[0].square().mean() + out[1].mean()).backward()
+        return out, leaves(inputs)
+
+    out_default, in_default = step(default)
+    out_other, in_other = step(other)
+    tol = {"rtol": 1e-4, "atol": 1e-6}
+    for a, b in zip(out_default, out_other):
+        torch.testing.assert_close(b, a, **tol)
+    for name, tensor in in_default.items():
+        if tensor.grad is None:
+            assert in_other[name].grad is None, name
+        else:
+            torch.testing.assert_close(in_other[name].grad, tensor.grad, **tol)
+    default_params = dict(default.named_parameters())
+    for name, param in other.named_parameters():
+        assert param.grad is not None, name
+        torch.testing.assert_close(
+            param.grad, default_params[name].grad, **tol
+        )

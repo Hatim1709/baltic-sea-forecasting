@@ -32,6 +32,8 @@ class HiGraphLatentEncoder(BaseLatentEncoder):
         attention_sites=(),
         attention_heads=None,
         attention_edge_mode="key_value",
+        attention_backend="scatter",
+        attention_compile=False,
     ):
         super().__init__(
             latent_dim,
@@ -51,6 +53,8 @@ class HiGraphLatentEncoder(BaseLatentEncoder):
             attention_sites=attention_sites,
             attention_heads=attention_heads,
             attention_edge_mode=attention_edge_mode,
+            attention_backend=attention_backend,
+            attention_compile=attention_compile,
         )
 
         # GNN from grid to mesh

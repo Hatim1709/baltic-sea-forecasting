@@ -246,6 +246,16 @@ class GraphEFM(ARProbModel):
             args.latent_dim if args.latent_dim is not None else args.hidden_dim
         )
 
+        # Graph embeddings depend only on fixed features and the embedder
+        # weights: without gradients (validation, test, forecasting) compute
+        # them once instead of for every step and ensemble member
+        # (--cache_graph_embeddings, same values)
+        self.graph_emb_cache = (
+            utils.NoGradCache()
+            if getattr(args, "cache_graph_embeddings", False)
+            else None
+        )
+
         # Sites that use sparse attention instead of the original GNN layer
         # (--attention_sites), only implemented for hierarchical graphs
         attention_kwargs = {
@@ -254,6 +264,8 @@ class GraphEFM(ARProbModel):
             "attention_edge_mode": getattr(
                 args, "attention_edge_mode", "key_value"
             ),
+            "attention_backend": getattr(args, "attention_backend", "scatter"),
+            "attention_compile": getattr(args, "attention_compile", False),
         }
         if attention_kwargs["attention_sites"] and not self.hierarchical_graph:
             raise ValueError(
@@ -604,7 +616,54 @@ class GraphEFM(ARProbModel):
             interior_emb, boundary_forcing, atmosphere_forcing
         )
 
-        # Graph embedding
+        if self.graph_emb_cache is None:
+            graph_emb = self.embedd_graph(batch_size)
+        else:
+            graph_emb = self.graph_emb_cache.get(
+                lambda: self.embedd_graph(batch_size),
+                self.graph_embedding_inputs(),
+                extra_key=batch_size,
+            )
+            # Own dict and lists per call, so that a caller can never change
+            # the cached value
+            graph_emb = {
+                key: list(value) if isinstance(value, list) else value
+                for key, value in graph_emb.items()
+            }
+        return full_grid_emb, interior_emb, graph_emb
+
+    def graph_embedding_inputs(self):
+        """Every parameter and fixed tensor the graph embedding depends on"""
+        names = (
+            "g2m_embedder", "m2g_embedder", "mesh_embedders", "mesh_embedder",
+            "m2m_embedders", "m2m_embedder", "mesh_up_embedders",
+            "mesh_down_embedders",
+        )
+        tensors = [
+            param
+            for name in names
+            if isinstance(getattr(self, name, None), torch.nn.Module)
+            for param in getattr(self, name).parameters()
+        ]
+        for name in (
+            "g2m_features", "m2g_features", "mesh_static_features",
+            "m2m_features", "mesh_up_features", "mesh_down_features",
+        ):
+            value = getattr(self, name, None)
+            if isinstance(value, torch.Tensor):
+                tensors.append(value)
+            elif value is not None:
+                tensors.extend(value)  # BufferList
+        return tensors
+
+    def embedd_graph(self, batch_size):
+        """
+        Embed the static graph features (nodes and edges of the mesh, edges
+        to and from the grid)
+
+        Returns:
+        graph_embedding: dict with entries of shape (B, *, d_h)
+        """
         graph_emb = {
             "g2m": self.expand_to_batch(
                 self.g2m_embedder(self.g2m_features), batch_size
@@ -654,7 +713,7 @@ class GraphEFM(ARProbModel):
                 self.m2m_embedder(self.m2m_features), batch_size
             )  # (B, M_m2m, d_h)
 
-        return full_grid_emb, interior_emb, graph_emb
+        return graph_emb
 
     def compute_step_loss(
         self,

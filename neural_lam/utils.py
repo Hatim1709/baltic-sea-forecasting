@@ -603,6 +603,58 @@ def inverse_sigmoid(x):
     return torch.log(x_clamped / (1 - x_clamped))
 
 
+def _autocast_state():
+    """Autocast setting of each device type (part of a cache key)"""
+    state = []
+    for device_type in ("cuda", "cpu"):
+        try:
+            state.append(
+                (
+                    torch.is_autocast_enabled(device_type),
+                    torch.get_autocast_dtype(device_type),
+                )
+            )
+        except (TypeError, AttributeError):  # older torch without these
+            state.append(torch.is_autocast_enabled())
+    return tuple(state)
+
+
+class NoGradCache:
+    """
+    Reuse a value computed only from fixed tensors, while no gradient is
+    needed (validation, test, forecasting).
+
+    The value is recomputed whenever any of the tensors it was computed from
+    changed: the key holds the device, storage address and version counter of
+    every tensor (in-place updates such as optimizer steps and
+    load_state_dict increase the version counter), plus an extra key (e.g.
+    the batch size) and the autocast state. With gradients enabled it always
+    recomputes and keeps nothing, so a training graph is never reused.
+    """
+
+    def __init__(self):
+        self._key = None
+        self._value = None
+
+    def get(self, compute, tensors, extra_key=None):
+        """
+        compute: function without arguments returning the value
+        tensors: every tensor the value depends on (parameters and buffers)
+        """
+        if torch.is_grad_enabled():
+            self._key = self._value = None
+            return compute()
+        key = (
+            extra_key,
+            _autocast_state(),
+            tuple((t.device, t.data_ptr(), t._version) for t in tensors),
+        )
+        if key != self._key:
+            self._value = compute()
+            self._key = key
+        return self._value
+
+
 class IdentityModule(nn.Module):
     """
     A identity operator that can return multiple inputs

@@ -16,7 +16,7 @@ in for it:
 
 # Local
 from . import utils
-from .bipartite_attention import EDGE_MODES, BipartiteEdgeAttention
+from .bipartite_attention import BACKENDS, EDGE_MODES, BipartiteEdgeAttention
 from .interaction_net import FlexibleNet, InteractionNet, PropagationNet
 
 SITE_KINDS = {
@@ -62,6 +62,8 @@ class SiteBuilder:
         attention_sites=(),
         attention_heads=None,
         attention_edge_mode="key_value",
+        attention_backend="scatter",
+        attention_compile=False,
     ):
         """
         submodel: "decoder", "prior" or "encoder"
@@ -71,16 +73,23 @@ class SiteBuilder:
         attention_heads: number of heads, required if any site of this
             sub-model uses attention
         attention_edge_mode: "key_value" or "bias", see BipartiteEdgeAttention
+        attention_backend: "scatter", "csr" or "padded", and
+        attention_compile: torch.compile; both select the implementation of
+            the same function, see BipartiteEdgeAttention
         """
         if submodel not in SITE_KINDS:
             raise ValueError(f"Unknown sub-model: {submodel}")
         if attention_edge_mode not in EDGE_MODES:
             raise ValueError(f"Unknown edge mode: {attention_edge_mode}")
+        if attention_backend not in BACKENDS:
+            raise ValueError(f"Unknown attention backend: {attention_backend}")
 
         self.submodel = submodel
         self.hidden_layers = hidden_layers
         self.heads = attention_heads
         self.edge_mode = attention_edge_mode
+        self.backend = attention_backend
+        self.compile = attention_compile
         self.kinds = frozenset(
             site.split(".", 1)[1]
             for site in resolve_sites(attention_sites)
@@ -104,6 +113,8 @@ class SiteBuilder:
             self.heads,
             hidden_layers=self.hidden_layers,
             edge_mode=self.edge_mode,
+            backend=self.backend,
+            compile_aggregation=self.compile,
             **kwargs,
         )
 
