@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-# Local
+# Third-party
 import run_ckpt_policy_benchmark as bench  # noqa: E402
 
 
@@ -64,8 +64,13 @@ def main(argv=None):
     if args.kernels_only:
         profile_dir = out / f"kernels_off_t{args.off_steps}"
         command = launch_command(
-            args.width, args.off_steps, "off", profile_dir, False,
-            args.extra_args, kernels=True,
+            args.width,
+            args.off_steps,
+            "off",
+            profile_dir,
+            False,
+            args.extra_args,
+            kernels=True,
         )
         print(shlex.join(command))
         if args.dry_run:
@@ -73,7 +78,9 @@ def main(argv=None):
         profile_dir.mkdir(parents=True, exist_ok=True)
         with open(profile_dir / "train.log", "w", encoding="utf-8") as file:
             code = subprocess.call(
-                command, cwd=args.workdir, stdout=file,
+                command,
+                cwd=args.workdir,
+                stdout=file,
                 stderr=subprocess.STDOUT,
             )
         table = profile_dir / "kernels.txt"
@@ -100,7 +107,9 @@ def main(argv=None):
         log = profile_dir / "train.log"
         with open(log, "w", encoding="utf-8") as file:
             code = subprocess.call(
-                command, cwd=args.workdir, stdout=file,
+                command,
+                cwd=args.workdir,
+                stdout=file,
                 stderr=subprocess.STDOUT,
             )
         if code != 0 or not (profile_dir / "profile_step.json").exists():
@@ -111,19 +120,30 @@ def main(argv=None):
     unroll = out / f"unroll_t{args.unroll_steps}"
     report = out / "report.txt"
     commands = [
-        [sys.executable, str(HERE / "analyze_profile.py"), str(off),
-         "--unroll", str(unroll / "profile_step.json")],
+        [
+            sys.executable,
+            str(HERE / "analyze_profile.py"),
+            str(off),
+            "--unroll",
+            str(unroll / "profile_step.json"),
+        ],
     ]
     if (unroll / "memory_snapshot.pickle").exists():
         commands.append(
-            [sys.executable, str(HERE / "analyze_snapshot.py"),
-             str(unroll / "memory_snapshot.pickle")]
+            [
+                sys.executable,
+                str(HERE / "analyze_snapshot.py"),
+                str(unroll / "memory_snapshot.pickle"),
+            ]
         )
     with open(report, "w", encoding="utf-8") as file:
         for command in commands:
-            file.write(subprocess.run(
-                command, capture_output=True, text=True, check=False
-            ).stdout + "\n")
+            file.write(
+                subprocess.run(
+                    command, capture_output=True, text=True, check=False
+                ).stdout
+                + "\n"
+            )
     print(report.read_text())
     print(f"Send back the folder {out} (report.txt + the json files).")
 

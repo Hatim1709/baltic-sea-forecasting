@@ -97,8 +97,10 @@ def main():
     print("  " + "  ".join(f"{i}:{b / MIB:.0f}" for i, b in curve))
     print(f"\nAlive at the peak, by allocation site (top {args.top}):")
     for name, size in group_live(live, args.outermost)[: args.top]:
-        print(f"  {size / MIB:9.0f} MiB  {100 * size / max(peak, 1):5.1f}%  "
-              f"{name}")
+        print(
+            f"  {size / MIB:9.0f} MiB  {100 * size / max(peak, 1):5.1f}%  "
+            f"{name}"
+        )
 
 
 if __name__ == "__main__":

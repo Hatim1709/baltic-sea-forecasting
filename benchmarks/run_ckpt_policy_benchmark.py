@@ -108,8 +108,7 @@ LAUNCH_FIELDS = (
 # Same training setup as the existing width study of the project repository
 # (experiments/run_width_study.py), so results are comparable with it.
 # Options that this script sweeps or sets itself are added in training_args.
-COMMON = shlex.split(
-    """
+COMMON = shlex.split("""
 --config_path sample_data/global_ocean_1.yaml
 --model graph_efm --graph global_hierarchical_graph
 --latent_dim 16 --processor_layers 3 --encoder_processor_layers 1
@@ -119,8 +118,7 @@ COMMON = shlex.split(
 --kl_beta 0.1 --crps_weight 0
 --ar_steps_eval 2 --val_steps_to_log 1 2
 --limit_val_batches 0 --num_sanity_val_steps 0
-"""
-)
+""")
 
 
 # ---------------------------------------------------------------- planning
@@ -193,9 +191,11 @@ def find_reference(explicit, source):
     candidates = [
         explicit,
         os.environ.get("NJORD_REFERENCE_WORKLOAD"),
-        parents[1] / "experiments" / REFERENCE_NAME
-        if len(parents) > 1
-        else None,
+        (
+            parents[1] / "experiments" / REFERENCE_NAME
+            if len(parents) > 1
+            else None
+        ),
         Path.home() / "njord-dphpc" / "experiments" / REFERENCE_NAME,
     ]
     for candidate in candidates:
@@ -500,9 +500,9 @@ def provenance(source, reference_path=None):
         "git_sha": capture(git + ["rev-parse", "HEAD"]),
         "git_branch": capture(git + ["branch", "--show-current"]),
         "git_status": capture(git + ["status", "--porcelain"]),
-        "reference_workload_file": str(reference_path)
-        if reference_path
-        else None,
+        "reference_workload_file": (
+            str(reference_path) if reference_path else None
+        ),
     }
     if reference_path:  # project repository (njord-dphpc) that defines it
         project = ["git", "-C", str(Path(reference_path).parent)]

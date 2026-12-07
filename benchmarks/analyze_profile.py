@@ -123,8 +123,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("off_profile", help="profile_step.json of `off`")
     parser.add_argument("--unroll", help="profile_step.json of `unroll`")
-    parser.add_argument("--depth", type=int, default=3,
-                        help="path components that define a region")
+    parser.add_argument(
+        "--depth",
+        type=int,
+        default=3,
+        help="path components that define a region",
+    )
     args = parser.parse_args()
 
     off = load(args.off_profile)
@@ -136,8 +140,10 @@ def main():
         print("\nPhases, unroll (one update):")
         print("\n".join(phase_lines(unroll)))
     if not off["meta"]["regions_saved_valid"]:
-        print("\nWARNING: this profile was not made with --ckpt_policy off;"
-              " saved memory per region is not visible. Stopping.")
+        print(
+            "\nWARNING: this profile was not made with --ckpt_policy off;"
+            " saved memory per region is not visible. Stopping."
+        )
         return
     phases = off["phases"]
     fwd_share = phases["forward"]["ms"] / sum(
@@ -155,8 +161,10 @@ def main():
     print(f"\nWhat each part of a forecast step stores (steps={steps}):")
     print("\n".join(region_lines(groups, steps)))
     print("\nKeep some regions stored instead of recomputing them (predicted):")
-    print(f"  {'growth MiB/step':>16}{'time vs unroll':>16}"
-          f"{'time vs off':>13}  kept")
+    print(
+        f"  {'growth MiB/step':>16}{'time vs unroll':>16}"
+        f"{'time vs off':>13}  kept"
+    )
     for row in keep_table(groups, phases, steps):
         print(
             f"  {row['growth_mib_per_step']:16.0f}"

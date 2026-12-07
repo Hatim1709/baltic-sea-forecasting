@@ -97,6 +97,7 @@ def check_data(workdir):
 
 
 def check_reference(explicit, source):
+    # Third-party
     import run_ckpt_policy_benchmark as bench
 
     path = bench.find_reference(explicit, source)
@@ -115,9 +116,9 @@ def check_compile(torch):
     """A tiny forward+backward through torch.compile with a memory budget"""
     problem = None
     try:
-        import triton  # noqa: F401  (inductor needs it on GPU)
-
+        # Third-party
         import torch._functorch.config as functorch_config
+        import triton  # noqa: F401  (inductor needs it on GPU)
 
         if not hasattr(functorch_config, "activation_memory_budget"):
             problem = (
@@ -178,6 +179,7 @@ def main(argv=None):
     results += check_data(args.workdir)
     results += check_reference(args.reference, source)
     try:
+        # Third-party
         import torch
     except ImportError as error:
         results.append((FAIL, f"cannot import torch ({error})"))

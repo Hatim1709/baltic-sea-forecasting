@@ -123,9 +123,7 @@ class RegionProfiler:
             )
             self.saved[region] = self.saved.get(region, 0) + info[1]
             dtype = str(tensor.dtype).replace("torch.", "")
-            self.saved_dtype[dtype] = (
-                self.saved_dtype.get(dtype, 0) + info[1]
-            )
+            self.saved_dtype[dtype] = self.saved_dtype.get(dtype, 0) + info[1]
         return tensor
 
     @staticmethod
@@ -149,9 +147,7 @@ class RegionProfiler:
                 self._handles.append(
                     module.register_forward_pre_hook(self._pre(name))
                 )
-                self._handles.append(
-                    module.register_forward_hook(self._post())
-                )
+                self._handles.append(module.register_forward_hook(self._post()))
         self._context = torch.autograd.graph.saved_tensors_hooks(
             self._pack, self._unpack
         )
@@ -330,9 +326,7 @@ class StepProfiler(pl.Callback):
         result = {
             "meta": {
                 "torch": torch.__version__,
-                "device": torch.cuda.get_device_name()
-                if self.cuda
-                else "cpu",
+                "device": torch.cuda.get_device_name() if self.cuda else "cpu",
                 "policy": getattr(model, "ckpt_policy", None),
                 "ckpt_unroll_steps": getattr(model, "ckpt_unroll_steps", -1),
                 "ar_steps_train": getattr(args, "ar_steps_train", None),

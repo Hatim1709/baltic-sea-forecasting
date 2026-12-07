@@ -61,8 +61,9 @@ def test_profiler_does_not_change_results_and_removes_hooks():
     profiler.stop()
     for grad, ref in zip((p.grad for p in model.parameters()), reference):
         torch.testing.assert_close(grad, ref)
-    assert not any(m._forward_hooks or m._forward_pre_hooks
-                   for m in model.modules())
+    assert not any(
+        m._forward_hooks or m._forward_pre_hooks for m in model.modules()
+    )
 
 
 def test_own_time_excludes_regions_inside_and_calls_are_counted():
@@ -102,6 +103,7 @@ def test_step_profiler_callback_writes_json(tmp_path):
 
 
 def _load_script(name):
+    # Standard library
     import importlib.util
     from pathlib import Path
 
@@ -141,8 +143,11 @@ def test_keep_table_prefers_cheap_to_store_slow_to_recompute():
 
 def test_snapshot_replay_finds_peak_and_groups_by_site():
     analyze = _load_script("analyze_snapshot")
-    frame = {"filename": "/x/neural_lam/interaction_net.py", "line": 7,
-             "name": "forward"}
+    frame = {
+        "filename": "/x/neural_lam/interaction_net.py",
+        "line": 7,
+        "name": "forward",
+    }
     events = [
         {"action": "alloc", "addr": 1, "size": 100, "frames": [frame]},
         {"action": "alloc", "addr": 2, "size": 50, "frames": []},

@@ -137,8 +137,7 @@ def test_summary_ratio_is_paired_with_off():
     assert rows["off"]["time_ratio_vs_off"] is None
 
 
-FAKE_TRAIN = textwrap.dedent(
-    '''
+FAKE_TRAIN = textwrap.dedent('''
     """Stand-in for neural_lam.train_model: writes the measurement CSV only"""
     import csv, sys, time
 
@@ -167,8 +166,7 @@ FAKE_TRAIN = textwrap.dedent(
                         policy.endswith("internal"), calls[policy],
                         blocks[policy],
                         steps if policy.startswith("unroll") else 0, 1.0])
-    '''
-)
+    ''')
 
 
 def run_fake_session(tmp_path, mode):
@@ -299,13 +297,17 @@ def test_find_reference_prefers_explicit_path(tmp_path):
 
 def test_preflight_exit_codes():
     sys.path.insert(0, str(SCRIPT.parent))
+    # Third-party
     import preflight
 
     assert preflight.exit_code([(preflight.OK, "x")]) == 0
     assert preflight.exit_code([(preflight.COMPILE_FAIL, "x")]) == 2
-    assert preflight.exit_code(
-        [(preflight.COMPILE_FAIL, "x"), (preflight.FAIL, "y")]
-    ) == 1
+    assert (
+        preflight.exit_code(
+            [(preflight.COMPILE_FAIL, "x"), (preflight.FAIL, "y")]
+        )
+        == 1
+    )
 
 
 @pytest.mark.skipif(not REFERENCE.is_file(), reason="project repo not here")
@@ -331,6 +333,7 @@ def test_reference_check_accepts_defaults_and_rejects_changes():
 
 
 def test_plan_unroll_steps_reproduces_measured_points():
+    # Standard library
     import importlib.util
     from pathlib import Path
 

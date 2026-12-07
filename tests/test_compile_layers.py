@@ -14,6 +14,7 @@ from neural_lam import checkpointing, utils
 from neural_lam.compile_layers import compile_layers
 
 sys.path.insert(0, os.path.dirname(__file__))
+# Third-party
 # pylint: disable=wrong-import-position
 from test_checkpoint_policy import (  # noqa: E402
     BATCH,

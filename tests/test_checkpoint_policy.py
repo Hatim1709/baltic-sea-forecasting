@@ -555,8 +555,16 @@ def test_selective_saves_matmuls_but_recomputes_cheap_ops(case_index):
 
 @pytest.mark.parametrize(
     "step,k,expected",
-    [(None, 2, True), (0, -1, True), (5, -1, True), (0, 2, True),
-     (1, 2, True), (2, 2, False), (3, 0, False), (0, 0, False)],
+    [
+        (None, 2, True),
+        (0, -1, True),
+        (5, -1, True),
+        (0, 2, True),
+        (1, 2, True),
+        (2, 2, False),
+        (3, 0, False),
+        (0, 0, False),
+    ],
 )
 def test_step_is_checkpointed(step, k, expected):
     assert checkpointing.step_is_checkpointed(step, k) is expected
@@ -606,6 +614,7 @@ def test_partial_unroll_counts_blocks_and_keeps_results(k):
 def _held_after_forward_mib(mode, steps):
     """MiB of tensors alive in Python objects after a step-checkpointed
     forward pass (before backward), not counting inputs and parameters."""
+    # Standard library
     import gc
 
     edge_index = _same_level_edges(num_nodes=200, num_extra=1000)
