@@ -1,0 +1,8 @@
+Width 256 (job 6350, RTX 5060 Ti), phases from the profile
+  device NVIDIA GeForce RTX 5060 Ti, policy off, steps 1
+  forward        331.5 ms   peak      4236 MiB   still allocated at end      2973
+  backward        92.5 ms   peak      3015 MiB   still allocated at end       282
+  device NVIDIA GeForce RTX 5060 Ti, policy unroll, steps 2
+  forward        669.0 ms   peak      1999 MiB   still allocated at end       276
+  backward       925.4 ms   peak      4245 MiB   still allocated at end       292
+Alive at the peak (unroll): utils.py:forward:422 2449 MiB (61.6%), interaction_net.py:_forward_impl:352 1343 MiB (33.8%)

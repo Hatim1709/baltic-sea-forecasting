@@ -1,0 +1,14 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/_inductor/compile_fx.py:194: UserWarning: TensorFloat32 tensor cores for float32 matrix multiplication available but not enabled. Consider setting `torch.set_float32_matmul_precision('high')` for better performance.
+  warnings.warn(
+[OK  ] python 3.9.19 (/home/hatim1709/.venvs/njord-learning/bin/python)
+[OK  ] checkpoint policies found (/home/hatim1709/njord-dphpc/external/njord/neural_lam/checkpointing.py)
+[OK  ] sample data found (/scratch/hatim1709/njord/sample_data/global_ocean_1.yaml)
+[OK  ] reference workload found (/home/hatim1709/njord-dphpc/experiments/reference_workload.py)
+[OK  ] torch 2.6.0+cu124, CUDA 12.4
+[OK  ] GPU: NVIDIA A100 80GB PCIe, 79 GiB (reference GPU)
+[OK  ] torch.compile with activation_memory_budget works
+PREFLIGHT: all fine

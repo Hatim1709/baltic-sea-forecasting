@@ -1,0 +1,111 @@
+== off, 1 forecast step(s)
+/scratch/users/nkienle/venv/bin/python -m neural_lam.train_model --config_path sample_data/global_ocean_1.yaml --model graph_efm --graph global_hierarchical_graph --latent_dim 16 --processor_layers 3 --encoder_processor_layers 1 --prior_processor_layers 1 --hidden_layers 1 --input_steps 2 --batch_size 1 --num_workers 1 --precision bf16-mixed --num_nodes 1 --seed 42 --optimizer adamw --lr 0.001 --min_lr 0.001 --kl_beta 0.1 --crps_weight 0 --ar_steps_eval 2 --val_steps_to_log 1 2 --limit_val_batches 0 --num_sanity_val_steps 0 --hidden_dim 512 --hidden_dim_grid 256 --hidden_dim_mesh_nodes 256 --hidden_dim_edge 128 --ar_steps_train 1 --epochs 1 --limit_train_batches 10 --ckpt_policy off --profile_dir /scratch/users/nkienle/njord-data/profile_runs_20261126T211727Z/off_t1 --profile_batch 3
+
+== unroll, 2 forecast step(s)
+/scratch/users/nkienle/venv/bin/python -m neural_lam.train_model --config_path sample_data/global_ocean_1.yaml --model graph_efm --graph global_hierarchical_graph --latent_dim 16 --processor_layers 3 --encoder_processor_layers 1 --prior_processor_layers 1 --hidden_layers 1 --input_steps 2 --batch_size 1 --num_workers 1 --precision bf16-mixed --num_nodes 1 --seed 42 --optimizer adamw --lr 0.001 --min_lr 0.001 --kl_beta 0.1 --crps_weight 0 --ar_steps_eval 2 --val_steps_to_log 1 2 --limit_val_batches 0 --num_sanity_val_steps 0 --hidden_dim 512 --hidden_dim_grid 256 --hidden_dim_mesh_nodes 256 --hidden_dim_edge 128 --ar_steps_train 2 --epochs 1 --limit_train_batches 10 --ckpt_policy unroll --profile_dir /scratch/users/nkienle/njord-data/profile_runs_20261126T211727Z/unroll_t2 --profile_batch 3 --profile_snapshot
+Phases, policy off (one update):
+  device NVIDIA GeForce RTX 5060 Ti, policy off, steps 1
+  before the update (weights, optimizer, ...): 812 MiB
+  forward        679.5 ms   peak      8701 MiB   still allocated at end      6104
+  backward       187.2 ms   peak      6195 MiB   still allocated at end       812
+  optimizer       13.6 ms   peak       955 MiB   still allocated at end       812
+
+Phases, unroll (one update):
+  device NVIDIA GeForce RTX 5060 Ti, policy unroll, steps 2
+  before the update (weights, optimizer, ...): 819 MiB
+  forward       1386.5 ms   peak      4207 MiB   still allocated at end       691
+  backward      1708.1 ms   peak      8709 MiB   still allocated at end       817
+  optimizer       17.4 ms   peak       957 MiB   still allocated at end       817
+
+Forward is 77% of an update, so a full recompute (unroll) should cost about 1.77x.
+
+What each part of a forecast step stores (steps=1):
+  region                                    MiB/step   share  fwd ms/step  ms per GiB
+  decoder.intra_up_gnns.0                        971   17.9%        139.4         147
+  decoder.intra_down_gnns.0                      971   17.9%        140.2         148
+  decoder.m2g_gnn                                525    9.7%         77.2         151
+  encoder.intra_level_gnns.0                     324    6.0%         48.8         154
+  prior_model.intra_level_gnns.0                 324    6.0%         45.9         145
+  decoder.intra_up_gnns.1                        245    4.5%         33.6         141
+  encoder.g2m_gnn                                236    4.4%         38.2         166
+  decoder.g2m_gnn                                236    4.4%         36.4         158
+  prior_model.g2m_gnn                            236    4.4%         36.4         158
+  m2m_embedders.0                                160    3.0%          2.2          14
+  decoder.grid_update_mlp                        104    1.9%          1.5          14
+  decoder.mesh_down_gnns.0                        95    1.8%         10.6         114
+  encoder.intra_level_gnns.1                      82    1.5%         11.2         140
+  prior_model.intra_level_gnns.1                  82    1.5%         11.2         140
+  encoder.mesh_up_gnns.0                          63    1.2%          8.6         140
+  prior_model.mesh_up_gnns.0                      63    1.2%          8.6         139
+  decoder.mesh_up_gnns.0                          63    1.2%          8.4         136
+  m2g_embedder.3                                  62    1.2%          1.3          22
+  decoder.param_map                               62    1.1%          0.6           9
+  interior_embedder.3                             42    0.8%          0.7          16
+  interior_current_embedder.3                     42    0.8%          0.7          16
+  m2m_embedders.1                                 39    0.7%          0.4          10
+  g2m_embedder.3                                  33    0.6%          0.7          22
+  m2g_embedder.2                                  31    0.6%          0.2           6
+  m2g_embedder.1                                  31    0.6%          0.2           5
+  mesh_up_embedders.0                             29    0.5%          0.3          10
+  mesh_down_embedders.0                           29    0.5%          0.4          15
+  decoder.post_mesh_proj                          21    0.4%          0.1           7
+  interior_embedder.2                             21    0.4%          0.5          24
+  interior_current_embedder.2                     21    0.4%          0.5          25
+  interior_embedder.1                             21    0.4%          0.1           6
+  interior_current_embedder.1                     21    0.4%          0.1           3
+  g2m_embedder.2                                  16    0.3%          0.2          14
+  g2m_embedder.1                                  16    0.3%          0.0           3
+  mesh_embedders.0                                14    0.3%          0.2          11
+  encoder.pre_mesh_proj                           11    0.2%          0.1          11
+  decoder.pre_mesh_proj                           11    0.2%          0.1          11
+  prior_model.pre_mesh_proj                       11    0.2%          0.1          11
+  interior_current_embedder.0                     10    0.2%          0.3          28
+  decoder.latent_embedder                          8    0.1%          0.8         113
+  mesh_embedders.1                                 8    0.1%          0.4          55
+  interior_embedder.0                              8    0.1%          0.4          59
+  encoder.latent_param_map                         6    0.1%          0.1          12
+  prior_model.latent_param_map                     6    0.1%          0.1          12
+  <outside regions>                                5    0.1%          0.0           0
+  m2g_embedder.0                                   1    0.0%          0.1         inf
+  g2m_embedder.0                                   1    0.0%          0.1         inf
+  encoder                                          0    0.0%          0.2         inf
+  interior_embedder                                0    0.0%          0.0         inf
+  g2m_embedder                                     0    0.0%          0.0         inf
+  m2g_embedder                                     0    0.0%          0.0         inf
+  interior_current_embedder                        0    0.0%          0.0         inf
+  decoder                                          0    0.0%          0.4         inf
+  prior_model                                      0    0.0%          0.2         inf
+
+Keep some regions stored instead of recomputing them (predicted):
+   growth MiB/step  time vs unroll  time vs off  kept
+                 0            1.00         1.77  decoder, prior_model, interior_embedder, interior_current_embedder, m2g_embedder, g2m_embedder
+               245            0.97         1.73  decoder, prior_model, interior_embedder, interior_current_embedder, m2g_embedder, g2m_embedder, encoder, encoder.g2m_gnn, decoder.latent_embedder, g2m_embedder.0, m2g_embedder.0
+               496            0.95         1.68  decoder, prior_model, interior_embedder, interior_current_embedder, m2g_embedder, g2m_embedder, encoder, encoder.g2m_gnn, decoder.g2m_gnn, decoder.latent_embedder, g2m_embedder.0, m2g_embedder.0, interior_embedder.0, mesh_embedders.1
+               997            0.91         1.60  decoder, prior_model, interior_embedder, interior_current_embedder, m2g_embedder, g2m_embedder, encoder, encoder.g2m_gnn, decoder.g2m_gnn, prior_model.g2m_gnn, decoder.intra_up_gnns.1, decoder.latent_embedder, g2m_embedder.0, m2g_embedder.0, interior_embedder.0, mesh_embedders.1, interior_current_embedder.0, encoder.latent_param_map, prior_model.latent_param_map
+              1995            0.81         1.43  decoder, prior_model, interior_embedder, interior_current_embedder, m2g_embedder, g2m_embedder, encoder, encoder.g2m_gnn, decoder.g2m_gnn, prior_model.g2m_gnn, encoder.intra_level_gnns.0, decoder.m2g_gnn, prior_model.intra_level_gnns.0, encoder.intra_level_gnns.1, decoder.latent_embedder, g2m_embedder.0, m2g_embedder.0, interior_embedder.0, mesh_embedders.1, interior_current_embedder.0
+              3995            0.62         1.11  decoder, prior_model, interior_embedder, interior_current_embedder, m2g_embedder, g2m_embedder, encoder, encoder.g2m_gnn, decoder.g2m_gnn, prior_model.g2m_gnn, encoder.intra_level_gnns.0, decoder.m2g_gnn, decoder.intra_down_gnns.0, decoder.intra_up_gnns.0, prior_model.intra_level_gnns.0, encoder.intra_level_gnns.1, prior_model.intra_level_gnns.1, decoder.latent_embedder, g2m_embedder.0, m2g_embedder.0
+
+32905 allocator events; peak 8009 MiB of allocations made during the update, at event 24259 (74% through the update)
+
+Memory over the update (event number, MiB):
+  0:10  822:452  1644:867  2466:726  3288:683  4110:332  4932:474  5754:720  6576:1377  7398:533  8220:1103  9042:356  9864:566  10686:18  11508:2659  12330:3537  13152:3532  13974:5498  14796:5944  15618:5393  16440:5290  17262:4370  18084:3973  18906:2978  19728:2047  20550:1239  21372:866  22194:1841  23016:3514  23838:4243  24660:6100  25482:5576  26304:5347  27126:5192  27948:4179  28770:3843  29592:2709  30414:2005  31236:1138  32058:196  32880:139
+
+Alive at the peak, by allocation site (top 15):
+       4897 MiB   61.1%  utils.py:forward:422
+       2685 MiB   33.5%  interaction_net.py:_forward_impl:352
+        159 MiB    2.0%  interaction_net.py:_forward_impl:167
+        143 MiB    1.8%  ??:torch::unwind::unwind()
+         41 MiB    0.5%  models/base_graph_latent_decoder.py:forward:85
+         28 MiB    0.4%  interaction_net.py:_forward_impl:164
+         14 MiB    0.2%  interaction_net.py:_forward_impl:366
+         14 MiB    0.2%  interaction_net.py:_forward_impl:249
+         11 MiB    0.1%  models/hi_graph_latent_decoder.py:combine_with_latent:207
+          9 MiB    0.1%  models/graph_efm.py:training_step:801
+          4 MiB    0.0%  models/hi_graph_latent_encoder.py:compute_dist_params:107
+          4 MiB    0.0%  models/hi_graph_latent_decoder.py:combine_with_latent:144
+          0 MiB    0.0%  models/ar_model.py:apply_density_threshold:584
+          0 MiB    0.0%  models/base_latent_encoder.py:forward:64
+          0 MiB    0.0%  models/graph_efm.py:estimate_likelihood:731
+
+
+Send back the folder /scratch/users/nkienle/njord-data/profile_runs_20261126T211727Z (report.txt + the json files).

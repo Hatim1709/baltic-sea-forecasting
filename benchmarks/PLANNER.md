@@ -1,5 +1,12 @@
 # Planner: proposed interface (not implemented)
 
+**Status (2026-12-07):** on one GPU the profile shows no gain over partial
+unroll (every GNN layer costs about 140-165 ms of recompute per GiB it stores,
+REPORT_2026-11-26.md), so this planner is not worth building for the
+single-GPU case. It could still pay off on a partitioned mesh, where each GPU
+has its own memory budget and subgraph sizes and halo data changes the
+recompute-vs-store trade-off. The interface below is kept for that case.
+
 Goal: choose a checkpoint policy per GNN layer so that a training step fits
 the memory of each GPU with as little recomputation as possible. Today the
 policy is one global setting (`--ckpt_policy`), plus `--ckpt_unroll_steps`.

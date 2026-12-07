@@ -1,128 +1,87 @@
-# Checkpointing policy benchmark (single GPU)
+# Checkpointing study: tools and results
 
-Compares the four gradient checkpointing policies of
-`neural_lam/checkpointing.py` on time and GPU memory per training update:
+Gradient checkpointing for Njord (GraphEFM): which policy gives the best
+memory/time trade-off, and is more effort than plain `unroll` worth it?
 
-| policy | what is checkpointed | expected cost |
+**Read first:** `REPORT_2026-11-26.md` (conclusion, profiling) and
+`RESULTS.md` (policy comparison on the A100). `ROADMAP.md` lists what is done
+and what is open.
+
+## Policies (`--ckpt_policy`, `neural_lam/checkpointing.py`)
+
+| policy | what is recomputed in backward | measured (A100, d=1024, T=2..6) |
 |---|---|---|
-| `off` | nothing | fastest, most memory |
-| `unroll` | each whole forecast step | about +1 forward pass |
-| `internal` | each single GNN layer | about +1 forward pass |
-| `unroll+internal` | both, nested | about +2 forward passes, least memory |
+| `off` | nothing | fastest, memory grows 10.7 GiB per step |
+| `unroll` | each whole forecast step | 1.81x time, memory flat in T |
+| `internal` | each GNN layer | 1.79x, +3.6 GiB per step |
+| `selective` | per layer, matmul results kept (PyTorch SAC) | 1.76x, +6.2 GiB per step |
+| `unroll+internal`, `unroll+selective` | both, nested | dominated; see RESULTS.md |
+| `auto` (default) | as before our changes (`unroll` if more than one step) | |
 
-`run_ckpt_policy_benchmark.py` starts a fresh training process per launch
-(random order inside each repeat), collects the per-update CSV written by
-`StepMeasurements`, and **audits** it: event counters prove that each policy
-really recomputed what it should (layer executions 1x / 2x / 2x / 3x of a plain
-forward). A launch failing the audit is marked `audit_failed` and must not be
-used. Out-of-memory launches are kept as results (`oom`).
+Extra switches: `--ckpt_unroll_steps K` (checkpoint only the first K forecast
+steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
+(`torch.compile` of the GNN layers, about 8-9% faster and 8-12% less memory),
+`--profile_dir D` with `--profile_batch`, `--profile_snapshot`,
+`--profile_kernels` (profile one update, see below).
 
-## Run it (Piora, from the `nils` branch)
+## Tools
 
-Easiest: the one-job script below. By hand, from the folder that contains
-`sample_data/` and inside a one-GPU allocation:
+| file | purpose |
+|---|---|
+| `run_ckpt_policy_benchmark.py` | policy benchmark: fresh process per launch, audit by event counters, bootstrap intervals; refuses a workload that differs from `experiments/reference_workload.py` |
+| `piora_ckpt_steps_1_3.sbatch` | one Piora job: `preflight.py`, compile probe, benchmark at T=2/4/6 |
+| `preflight.py` | checks code, GPU, data, reference file, `torch.compile` |
+| `profile_peak.py`, `dinfk_profile_peak.sbatch` | profile one update of `off` (1 step) and `unroll` (2 steps) on any one GPU; student-cluster job script |
+| `analyze_profile.py`, `analyze_snapshot.py` | read the profile: phase peaks, memory and time per region, prediction for keeping regions stored; what was alive at the peak |
+| `plan_unroll_steps.py` | K for a memory budget (linear model fitted on the A100 data) |
+| `compile_budget_probe.py` | single-layer check of `torch.compile` with a memory budget (optional) |
+| `results/` | raw outputs: `piora_2026-11-20/` (Hatim's A100 run), `student_cluster_2026-11-26/`, `student_cluster_2026-11-27/` |
+
+CPU tests: `tests/test_checkpoint_policy.py`, `test_ckpt_benchmark.py`,
+`test_profiling.py`, `test_compile_layers.py` (the last needs g++).
+Nothing in `plan_unroll_steps.py` / `--ckpt_unroll_steps` has been run on a GPU
+yet (CPU tests only).
+
+## Run it
+
+**Piora, policy study** (Hatim; from the `nils` branch, one A100):
 
 ```bash
-cd ~/njord-dphpc/external/njord && git fetch origin && git switch nils && git pull --ff-only
-source /home/hatim1709/.venvs/njord-learning/bin/activate
-cd /scratch/hatim1709/njord
-python ~/njord-dphpc/external/njord/benchmarks/run_ckpt_policy_benchmark.py \
-  --workdir /scratch/hatim1709/njord --output_dir ckpt_policy_runs \
-  --width 1024 --steps 2 --launches 6 --measured 20   # add --dry_run to only see the plan
+cd ~/njord-dphpc && git switch main && git pull           # reference workload
+cd external/njord && git fetch origin && git switch nils && git pull --ff-only
+DRY_RUN=1 bash benchmarks/piora_ckpt_steps_1_3.sbatch      # plan + reference check, no GPU
+module load slurm/slurm/23.02.7
+sbatch benchmarks/piora_ckpt_steps_1_3.sbatch              # about 2.5 h; finished stages are skipped on resubmit
 ```
+Options (environment variables): `STAGES="preflight probe t2 t4 t6"`,
+`POLICIES`, `WIDTH`, `LAUNCHES_T2`, `LAUNCHES_LONG`, `FORCE=1`. Send back the
+printed `ckpt_steps_1_3_<timestamp>.tar.gz`. By hand, without the job script:
+`run_ckpt_policy_benchmark.py --workdir ... --output_dir ... --width 1024
+--steps 2 --launches 6 --measured 20` (`--dry_run` shows the plan).
 
-Before starting, the script compares its command with the project's
-`experiments/reference_workload.py` (found in `~/njord-dphpc`, or `--reference
-PATH`) and stops if the workload differs. Width, steps and checkpoint policy
-are study settings and may differ. Repeat with `--steps 4` and `--steps 6`;
-larger `--steps` show where `off` stops fitting (OOM launches are recorded).
+**ETH student cluster, profiling** (GPUs of 11 to 16 GiB, so width 512):
 
-## What to send back
-
-The whole session folder `ckpt_policy_runs/ckpt_policy_<timestamp>/`:
-`summary.md` (table), `summary.csv/json`, `launches.csv` (one row per launch,
-check the `status` and `audit_problems` columns), `manifest.json` (code
-version, GPU, plan) and the per-launch logs/CSVs.
-`--summarize_only <session_dir>` recomputes the tables from `launches.csv`.
+```bash
+export BASE=/scratch/users/$USER REPO=$BASE/baltic-sea-forecasting \
+       DATA=$BASE/njord-data VENV=$BASE/venv
+hf download deinal/njord-sample-data --repo-type dataset --local-dir $DATA/sample_data
+sbatch -A <course tag> $REPO/benchmarks/dinfk_profile_peak.sbatch
+EXTRA_ARGS="--compile_layers" sbatch -A <course tag> $REPO/benchmarks/dinfk_profile_peak.sbatch
+```
+`report.txt` in the output folder has all tables. `KERNELS_ONLY=1` adds a
+per-operation table; it recorded no GPU events on the student cluster, so run
+it on Piora. Environment: torch 2.8.0 (cu128, needed for the RTX 5060 Ti),
+`torch-geometric==2.3.1`, `pytorch-lightning>=2.6`, `dataclass-wizard<0.31`.
 
 ## Notes
 
 * Time ratios are ratios of mean update time over matched repeats, with a 95%
-  bootstrap interval over launches (10,000 draws); memory is the peak
-  `allocated` value of the measured updates.
+  bootstrap interval over launches; memory is the peak `allocated` value.
 * `max_rel_loss_diff_vs_off` compares each launch's loss with `off` from the
-  same repeat (same seed). Small differences from GPU arithmetic are normal.
-* Default policy `auto` (no `--ckpt_policy`) behaves exactly as before.
-* Nothing here has been run on a GPU yet; the tests
-  (`tests/test_checkpoint_policy.py`, `tests/test_ckpt_benchmark.py`) run on
-  CPU with a fake training program.
-
-## Selective checkpointing (SAC) and torch.compile
-
-Two more policies exist: `selective` and `unroll+selective`. Per GNN layer they
-keep the results of the matrix multiplications (the Linear layers) and
-recompute only the cheap operations (gathers, concatenation, SiLU, LayerNorm,
-summing over edges). Expect time between `off` and `internal`, memory between
-`internal` and `off`. Add them to the benchmark with
-`--policies off internal selective unroll unroll+selective`.
-
-`compile_budget_probe.py` is a quick one-GPU check (single layer) of eager vs.
-the two layer checkpointing modes vs. `torch.compile` with
-`activation_memory_budget` 1.0 / 0.5 / 0.0. It prints time, peak memory and
-gradient agreement, and reports compile failures instead of crashing. Run it
-first to decide whether a whole-model compile comparison is worthwhile:
-`PYTHONPATH=. python benchmarks/compile_budget_probe.py --nodes 200000 --edges 1200000 --dim 512`
-
-## Steps 1-3 in one job (Hatim: only this is needed)
-
-One script does preflight, the compile probe, and the benchmark at T=2, 4, 6 on
-the shared reference workload (d=1024, bf16, CRPS 0, latent 16). It refuses to
-start if the workload differs from `experiments/reference_workload.py`.
-
-```bash
-# project repo: get the reference workload (once)
-cd ~/njord-dphpc && git switch main && git pull
-
-# fork checkout: get the code
-cd ~/njord-dphpc/external/njord
-git fetch origin && git switch nils && git pull --ff-only
-
-# no GPU needed: shows the plan and runs the reference check
-DRY_RUN=1 bash benchmarks/piora_ckpt_steps_1_3.sbatch
-
-# real run (about 3-6 h on one A100; resubmitting skips finished stages)
-module load slurm/slurm/23.02.7
-sbatch benchmarks/piora_ckpt_steps_1_3.sbatch
-```
-
-Send back the printed `ckpt_steps_1_3_<timestamp>.tar.gz` (in the work folder)
-plus the branch and commit from `run_info.txt`. Options (environment
-variables): `STAGES="preflight probe t2 t4 t6"`, `POLICIES`, `WIDTH`,
-`LAUNCHES_T2`, `LAUNCHES_LONG`, `FORCE=1`. `preflight.py` can also be run alone
-(`PYTHONPATH=. python benchmarks/preflight.py --workdir ...`); exit code 2 means
-only `torch.compile` is unavailable, and the probe is then skipped.
-Nothing in this job has been run on a GPU yet.
-
-## Where is the peak of `unroll`? (profiling on any one GPU)
-
-`profile_peak.py` runs `off` (1 forecast step) and `unroll` (2 steps) with
-`--profile_dir`, then prints `report.txt`: peak memory of the forward, backward
-and optimizer phases, memory saved and forward time per region of the step,
-a prediction of keeping some regions stored, and what was alive at the peak.
-On the ETH student cluster use `benchmarks/dinfk_profile_peak.sbatch` (set REPO,
-DATA, VENV; DATA is the folder with `sample_data/`, downloaded with
-`hf download deinal/njord-sample-data --repo-type dataset`). Not yet run on a GPU;
-the CPU tests are in `tests/test_profiling.py`.
-
-### torch.compile of the GNN layers (`--compile_layers`)
-
-`neural_lam/compile_layers.py` compiles each layer's computation; checkpoint
-policies and counters still work. Compare eager with compiled on the same GPU:
-
-    sbatch -A <tag> benchmarks/dinfk_profile_peak.sbatch
-    EXTRA_ARGS="--compile_layers" sbatch -A <tag> benchmarks/dinfk_profile_peak.sbatch
-
-then compare the `forward`/`backward` lines and the peaks of the two
-`report.txt` files. The first update of a compiled run includes compilation
-(several minutes); the profiled update (#3) does not. CPU tests:
-`tests/test_compile_layers.py` (need g++).
+  same repeat (same seed); small GPU differences are normal. Launches failing
+  the audit are marked `audit_failed` and must not be used; out-of-memory
+  launches are kept as `oom`.
+* Profiles of `unroll` hide the saved tensors inside checkpoint blocks; the
+  per-region memory table is only valid for `--ckpt_policy off`.
+* The repo `.gitignore` ignores folders called `data`; raw outputs live in
+  `results/`.

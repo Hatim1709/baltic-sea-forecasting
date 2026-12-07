@@ -1,0 +1,4 @@
+Memory saved for backward, by number format (off, 1 forecast step, width 512)
+  bfloat16       3680 MiB
+  bool              0 MiB
+  float32        1733 MiB

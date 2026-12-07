@@ -1,0 +1,9 @@
+started   : 2026-11-20T15:20:51Z on piora2
+checkout  : /home/hatim1709/njord-dphpc/external/njord
+branch    : nils
+commit    : e78376e45be6f3e6c64db61c71fe033c6bd0debc
+dirty     : 0 changed files
+stages    : preflight probe t2 t4 t6
+policies  : off internal selective unroll unroll+selective   width=1024 measured=20
+launches  : T=2: 6, T=4/6: 3
+output    : /scratch/hatim1709/njord/ckpt_steps_1_3

@@ -1,0 +1,182 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+W1120 15:56:18.690420 2989596 torch/_dynamo/exc.py:304] [0/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:18.690420 2989596 torch/_dynamo/exc.py:304] [0/0]   File "/home/hatim1709/njord-dphpc/external/njord/benchmarks/compile_budget_probe.py", line 92, in call
+W1120 15:56:18.690420 2989596 torch/_dynamo/exc.py:304] [0/0]     return layer(tensors[0], tensors[0], tensors[1])
+W1120 15:56:18.690420 2989596 torch/_dynamo/exc.py:304] [0/0] Adding a graph break.
+W1120 15:56:18.969477 2989596 torch/_dynamo/exc.py:304] [1/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:18.969477 2989596 torch/_dynamo/exc.py:304] [1/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 128, in forward
+W1120 15:56:18.969477 2989596 torch/_dynamo/exc.py:304] [1/0]     return self._run_layer(send_rep, rec_rep, edge_rep, emb)
+W1120 15:56:18.969477 2989596 torch/_dynamo/exc.py:304] [1/0] Adding a graph break.
+W1120 15:56:19.103084 2989596 torch/_dynamo/exc.py:304] [3/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:19.103084 2989596 torch/_dynamo/exc.py:304] [3/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 133, in _run_layer
+W1120 15:56:19.103084 2989596 torch/_dynamo/exc.py:304] [3/0]     return self._forward_impl(send_rep, rec_rep, edge_rep, emb)
+W1120 15:56:19.103084 2989596 torch/_dynamo/exc.py:304] [3/0] Adding a graph break.
+W1120 15:56:19.269625 2989596 torch/_dynamo/exc.py:304] [4/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:19.269625 2989596 torch/_dynamo/exc.py:304] [4/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 166, in _forward_impl
+W1120 15:56:19.269625 2989596 torch/_dynamo/exc.py:304] [4/0]     return rec_rep, edge_rep
+W1120 15:56:19.269625 2989596 torch/_dynamo/exc.py:304] [4/0] Adding a graph break.
+W1120 15:56:19.479069 2989596 torch/_dynamo/exc.py:304] [4/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:19.479069 2989596 torch/_dynamo/exc.py:304] [4/0_1]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 166, in _forward_impl
+W1120 15:56:19.479069 2989596 torch/_dynamo/exc.py:304] [4/0_1]     return rec_rep, edge_rep
+W1120 15:56:19.479069 2989596 torch/_dynamo/exc.py:304] [4/0_1] Adding a graph break.
+W1120 15:56:19.678238 2989596 torch/_dynamo/exc.py:304] [5/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:19.678238 2989596 torch/_dynamo/exc.py:304] [5/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 505, in propagate
+W1120 15:56:19.678238 2989596 torch/_dynamo/exc.py:304] [5/0]     return out
+W1120 15:56:19.678238 2989596 torch/_dynamo/exc.py:304] [5/0] Adding a graph break.
+W1120 15:56:19.866623 2989596 torch/_dynamo/exc.py:304] [5/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:19.866623 2989596 torch/_dynamo/exc.py:304] [5/0_1]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 505, in propagate
+W1120 15:56:19.866623 2989596 torch/_dynamo/exc.py:304] [5/0_1]     return out
+W1120 15:56:19.866623 2989596 torch/_dynamo/exc.py:304] [5/0_1] Adding a graph break.
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/_inductor/compile_fx.py:194: UserWarning: TensorFloat32 tensor cores for float32 matrix multiplication available but not enabled. Consider setting `torch.set_float32_matmul_precision('high')` for better performance.
+  warnings.warn(
+W1120 15:56:24.307789 2989596 torch/_dynamo/exc.py:304] [13/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.307789 2989596 torch/_dynamo/exc.py:304] [13/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 184, in aggregate
+W1120 15:56:24.307789 2989596 torch/_dynamo/exc.py:304] [13/0]     return aggr, inputs
+W1120 15:56:24.307789 2989596 torch/_dynamo/exc.py:304] [13/0] Adding a graph break.
+W1120 15:56:24.339441 2989596 torch/_dynamo/exc.py:304] [13/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.339441 2989596 torch/_dynamo/exc.py:304] [13/0_1]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 184, in aggregate
+W1120 15:56:24.339441 2989596 torch/_dynamo/exc.py:304] [13/0_1]     return aggr, inputs
+W1120 15:56:24.339441 2989596 torch/_dynamo/exc.py:304] [13/0_1] Adding a graph break.
+W1120 15:56:24.374249 2989596 torch/_dynamo/exc.py:304] [14/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.374249 2989596 torch/_dynamo/exc.py:304] [14/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 608, in aggregate
+W1120 15:56:24.374249 2989596 torch/_dynamo/exc.py:304] [14/0]     return self.aggr_module(inputs, index, ptr=ptr, dim_size=dim_size,
+W1120 15:56:24.374249 2989596 torch/_dynamo/exc.py:304] [14/0] Adding a graph break.
+W1120 15:56:24.407864 2989596 torch/_dynamo/exc.py:304] [15/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.407864 2989596 torch/_dynamo/exc.py:304] [15/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/base.py", line 109, in __call__
+W1120 15:56:24.407864 2989596 torch/_dynamo/exc.py:304] [15/0]     return super().__call__(x, index, ptr, dim_size, dim, **kwargs)
+W1120 15:56:24.407864 2989596 torch/_dynamo/exc.py:304] [15/0] Adding a graph break.
+W1120 15:56:24.436810 2989596 torch/_dynamo/exc.py:304] [16/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.436810 2989596 torch/_dynamo/exc.py:304] [16/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/basic.py", line 21, in forward
+W1120 15:56:24.436810 2989596 torch/_dynamo/exc.py:304] [16/0]     return self.reduce(x, index, ptr, dim_size, dim, reduce='sum')
+W1120 15:56:24.436810 2989596 torch/_dynamo/exc.py:304] [16/0] Adding a graph break.
+W1120 15:56:24.465171 2989596 torch/_dynamo/exc.py:304] [17/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.465171 2989596 torch/_dynamo/exc.py:304] [17/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/base.py", line 155, in reduce
+W1120 15:56:24.465171 2989596 torch/_dynamo/exc.py:304] [17/0]     return scatter(x, index, dim, dim_size, reduce)
+W1120 15:56:24.465171 2989596 torch/_dynamo/exc.py:304] [17/0] Adding a graph break.
+W1120 15:56:24.492824 2989596 torch/_dynamo/exc.py:304] [18/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:24.492824 2989596 torch/_dynamo/exc.py:304] [18/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/utils/scatter.py", line 74, in scatter
+W1120 15:56:24.492824 2989596 torch/_dynamo/exc.py:304] [18/0]     return src.new_zeros(size).scatter_add_(dim, index, src)
+W1120 15:56:24.492824 2989596 torch/_dynamo/exc.py:304] [18/0] Adding a graph break.
+W1120 15:56:33.324077 2989596 torch/_dynamo/exc.py:304] [0/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:33.324077 2989596 torch/_dynamo/exc.py:304] [0/0]   File "/home/hatim1709/njord-dphpc/external/njord/benchmarks/compile_budget_probe.py", line 92, in call
+W1120 15:56:33.324077 2989596 torch/_dynamo/exc.py:304] [0/0]     return layer(tensors[0], tensors[0], tensors[1])
+W1120 15:56:33.324077 2989596 torch/_dynamo/exc.py:304] [0/0] Adding a graph break.
+W1120 15:56:33.457258 2989596 torch/_dynamo/exc.py:304] [1/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:33.457258 2989596 torch/_dynamo/exc.py:304] [1/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 128, in forward
+W1120 15:56:33.457258 2989596 torch/_dynamo/exc.py:304] [1/0]     return self._run_layer(send_rep, rec_rep, edge_rep, emb)
+W1120 15:56:33.457258 2989596 torch/_dynamo/exc.py:304] [1/0] Adding a graph break.
+W1120 15:56:33.591845 2989596 torch/_dynamo/exc.py:304] [3/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:33.591845 2989596 torch/_dynamo/exc.py:304] [3/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 133, in _run_layer
+W1120 15:56:33.591845 2989596 torch/_dynamo/exc.py:304] [3/0]     return self._forward_impl(send_rep, rec_rep, edge_rep, emb)
+W1120 15:56:33.591845 2989596 torch/_dynamo/exc.py:304] [3/0] Adding a graph break.
+W1120 15:56:33.721958 2989596 torch/_dynamo/exc.py:304] [4/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:33.721958 2989596 torch/_dynamo/exc.py:304] [4/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 166, in _forward_impl
+W1120 15:56:33.721958 2989596 torch/_dynamo/exc.py:304] [4/0]     return rec_rep, edge_rep
+W1120 15:56:33.721958 2989596 torch/_dynamo/exc.py:304] [4/0] Adding a graph break.
+W1120 15:56:33.848598 2989596 torch/_dynamo/exc.py:304] [4/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:33.848598 2989596 torch/_dynamo/exc.py:304] [4/0_1]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 166, in _forward_impl
+W1120 15:56:33.848598 2989596 torch/_dynamo/exc.py:304] [4/0_1]     return rec_rep, edge_rep
+W1120 15:56:33.848598 2989596 torch/_dynamo/exc.py:304] [4/0_1] Adding a graph break.
+W1120 15:56:33.949624 2989596 torch/_dynamo/exc.py:304] [5/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:33.949624 2989596 torch/_dynamo/exc.py:304] [5/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 505, in propagate
+W1120 15:56:33.949624 2989596 torch/_dynamo/exc.py:304] [5/0]     return out
+W1120 15:56:33.949624 2989596 torch/_dynamo/exc.py:304] [5/0] Adding a graph break.
+W1120 15:56:34.045791 2989596 torch/_dynamo/exc.py:304] [5/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:34.045791 2989596 torch/_dynamo/exc.py:304] [5/0_1]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 505, in propagate
+W1120 15:56:34.045791 2989596 torch/_dynamo/exc.py:304] [5/0_1]     return out
+W1120 15:56:34.045791 2989596 torch/_dynamo/exc.py:304] [5/0_1] Adding a graph break.
+W1120 15:56:35.132955 2989596 torch/_dynamo/exc.py:304] [13/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.132955 2989596 torch/_dynamo/exc.py:304] [13/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 184, in aggregate
+W1120 15:56:35.132955 2989596 torch/_dynamo/exc.py:304] [13/0]     return aggr, inputs
+W1120 15:56:35.132955 2989596 torch/_dynamo/exc.py:304] [13/0] Adding a graph break.
+W1120 15:56:35.164604 2989596 torch/_dynamo/exc.py:304] [13/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.164604 2989596 torch/_dynamo/exc.py:304] [13/0_1]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 184, in aggregate
+W1120 15:56:35.164604 2989596 torch/_dynamo/exc.py:304] [13/0_1]     return aggr, inputs
+W1120 15:56:35.164604 2989596 torch/_dynamo/exc.py:304] [13/0_1] Adding a graph break.
+W1120 15:56:35.199199 2989596 torch/_dynamo/exc.py:304] [14/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.199199 2989596 torch/_dynamo/exc.py:304] [14/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 608, in aggregate
+W1120 15:56:35.199199 2989596 torch/_dynamo/exc.py:304] [14/0]     return self.aggr_module(inputs, index, ptr=ptr, dim_size=dim_size,
+W1120 15:56:35.199199 2989596 torch/_dynamo/exc.py:304] [14/0] Adding a graph break.
+W1120 15:56:35.234349 2989596 torch/_dynamo/exc.py:304] [15/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.234349 2989596 torch/_dynamo/exc.py:304] [15/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/base.py", line 109, in __call__
+W1120 15:56:35.234349 2989596 torch/_dynamo/exc.py:304] [15/0]     return super().__call__(x, index, ptr, dim_size, dim, **kwargs)
+W1120 15:56:35.234349 2989596 torch/_dynamo/exc.py:304] [15/0] Adding a graph break.
+W1120 15:56:35.263679 2989596 torch/_dynamo/exc.py:304] [16/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.263679 2989596 torch/_dynamo/exc.py:304] [16/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/basic.py", line 21, in forward
+W1120 15:56:35.263679 2989596 torch/_dynamo/exc.py:304] [16/0]     return self.reduce(x, index, ptr, dim_size, dim, reduce='sum')
+W1120 15:56:35.263679 2989596 torch/_dynamo/exc.py:304] [16/0] Adding a graph break.
+W1120 15:56:35.291887 2989596 torch/_dynamo/exc.py:304] [17/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.291887 2989596 torch/_dynamo/exc.py:304] [17/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/base.py", line 155, in reduce
+W1120 15:56:35.291887 2989596 torch/_dynamo/exc.py:304] [17/0]     return scatter(x, index, dim, dim_size, reduce)
+W1120 15:56:35.291887 2989596 torch/_dynamo/exc.py:304] [17/0] Adding a graph break.
+W1120 15:56:35.319436 2989596 torch/_dynamo/exc.py:304] [18/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:35.319436 2989596 torch/_dynamo/exc.py:304] [18/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/utils/scatter.py", line 74, in scatter
+W1120 15:56:35.319436 2989596 torch/_dynamo/exc.py:304] [18/0]     return src.new_zeros(size).scatter_add_(dim, index, src)
+W1120 15:56:35.319436 2989596 torch/_dynamo/exc.py:304] [18/0] Adding a graph break.
+W1120 15:56:43.440734 2989596 torch/_dynamo/exc.py:304] [0/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:43.440734 2989596 torch/_dynamo/exc.py:304] [0/0]   File "/home/hatim1709/njord-dphpc/external/njord/benchmarks/compile_budget_probe.py", line 92, in call
+W1120 15:56:43.440734 2989596 torch/_dynamo/exc.py:304] [0/0]     return layer(tensors[0], tensors[0], tensors[1])
+W1120 15:56:43.440734 2989596 torch/_dynamo/exc.py:304] [0/0] Adding a graph break.
+W1120 15:56:43.573385 2989596 torch/_dynamo/exc.py:304] [1/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:43.573385 2989596 torch/_dynamo/exc.py:304] [1/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 128, in forward
+W1120 15:56:43.573385 2989596 torch/_dynamo/exc.py:304] [1/0]     return self._run_layer(send_rep, rec_rep, edge_rep, emb)
+W1120 15:56:43.573385 2989596 torch/_dynamo/exc.py:304] [1/0] Adding a graph break.
+W1120 15:56:43.707878 2989596 torch/_dynamo/exc.py:304] [3/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:43.707878 2989596 torch/_dynamo/exc.py:304] [3/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 133, in _run_layer
+W1120 15:56:43.707878 2989596 torch/_dynamo/exc.py:304] [3/0]     return self._forward_impl(send_rep, rec_rep, edge_rep, emb)
+W1120 15:56:43.707878 2989596 torch/_dynamo/exc.py:304] [3/0] Adding a graph break.
+W1120 15:56:43.839843 2989596 torch/_dynamo/exc.py:304] [4/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:43.839843 2989596 torch/_dynamo/exc.py:304] [4/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 166, in _forward_impl
+W1120 15:56:43.839843 2989596 torch/_dynamo/exc.py:304] [4/0]     return rec_rep, edge_rep
+W1120 15:56:43.839843 2989596 torch/_dynamo/exc.py:304] [4/0] Adding a graph break.
+W1120 15:56:43.963270 2989596 torch/_dynamo/exc.py:304] [4/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:43.963270 2989596 torch/_dynamo/exc.py:304] [4/0_1]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 166, in _forward_impl
+W1120 15:56:43.963270 2989596 torch/_dynamo/exc.py:304] [4/0_1]     return rec_rep, edge_rep
+W1120 15:56:43.963270 2989596 torch/_dynamo/exc.py:304] [4/0_1] Adding a graph break.
+W1120 15:56:44.063324 2989596 torch/_dynamo/exc.py:304] [5/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:44.063324 2989596 torch/_dynamo/exc.py:304] [5/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 505, in propagate
+W1120 15:56:44.063324 2989596 torch/_dynamo/exc.py:304] [5/0]     return out
+W1120 15:56:44.063324 2989596 torch/_dynamo/exc.py:304] [5/0] Adding a graph break.
+W1120 15:56:44.159692 2989596 torch/_dynamo/exc.py:304] [5/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:44.159692 2989596 torch/_dynamo/exc.py:304] [5/0_1]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 505, in propagate
+W1120 15:56:44.159692 2989596 torch/_dynamo/exc.py:304] [5/0_1]     return out
+W1120 15:56:44.159692 2989596 torch/_dynamo/exc.py:304] [5/0_1] Adding a graph break.
+W1120 15:56:45.168412 2989596 torch/_dynamo/exc.py:304] [13/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.168412 2989596 torch/_dynamo/exc.py:304] [13/0]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 184, in aggregate
+W1120 15:56:45.168412 2989596 torch/_dynamo/exc.py:304] [13/0]     return aggr, inputs
+W1120 15:56:45.168412 2989596 torch/_dynamo/exc.py:304] [13/0] Adding a graph break.
+W1120 15:56:45.199387 2989596 torch/_dynamo/exc.py:304] [13/0_1] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.199387 2989596 torch/_dynamo/exc.py:304] [13/0_1]   File "/home/hatim1709/njord-dphpc/external/njord/neural_lam/interaction_net.py", line 184, in aggregate
+W1120 15:56:45.199387 2989596 torch/_dynamo/exc.py:304] [13/0_1]     return aggr, inputs
+W1120 15:56:45.199387 2989596 torch/_dynamo/exc.py:304] [13/0_1] Adding a graph break.
+W1120 15:56:45.233622 2989596 torch/_dynamo/exc.py:304] [14/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.233622 2989596 torch/_dynamo/exc.py:304] [14/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/conv/message_passing.py", line 608, in aggregate
+W1120 15:56:45.233622 2989596 torch/_dynamo/exc.py:304] [14/0]     return self.aggr_module(inputs, index, ptr=ptr, dim_size=dim_size,
+W1120 15:56:45.233622 2989596 torch/_dynamo/exc.py:304] [14/0] Adding a graph break.
+W1120 15:56:45.266877 2989596 torch/_dynamo/exc.py:304] [15/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.266877 2989596 torch/_dynamo/exc.py:304] [15/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/base.py", line 109, in __call__
+W1120 15:56:45.266877 2989596 torch/_dynamo/exc.py:304] [15/0]     return super().__call__(x, index, ptr, dim_size, dim, **kwargs)
+W1120 15:56:45.266877 2989596 torch/_dynamo/exc.py:304] [15/0] Adding a graph break.
+W1120 15:56:45.295184 2989596 torch/_dynamo/exc.py:304] [16/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.295184 2989596 torch/_dynamo/exc.py:304] [16/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/basic.py", line 21, in forward
+W1120 15:56:45.295184 2989596 torch/_dynamo/exc.py:304] [16/0]     return self.reduce(x, index, ptr, dim_size, dim, reduce='sum')
+W1120 15:56:45.295184 2989596 torch/_dynamo/exc.py:304] [16/0] Adding a graph break.
+W1120 15:56:45.323363 2989596 torch/_dynamo/exc.py:304] [17/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.323363 2989596 torch/_dynamo/exc.py:304] [17/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/nn/aggr/base.py", line 155, in reduce
+W1120 15:56:45.323363 2989596 torch/_dynamo/exc.py:304] [17/0]     return scatter(x, index, dim, dim_size, reduce)
+W1120 15:56:45.323363 2989596 torch/_dynamo/exc.py:304] [17/0] Adding a graph break.
+W1120 15:56:45.350665 2989596 torch/_dynamo/exc.py:304] [18/0] Backend compiler failed with a fake tensor exception at 
+W1120 15:56:45.350665 2989596 torch/_dynamo/exc.py:304] [18/0]   File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch_geometric/utils/scatter.py", line 74, in scatter
+W1120 15:56:45.350665 2989596 torch/_dynamo/exc.py:304] [18/0]     return src.new_zeros(size).scatter_add_(dim, index, src)
+W1120 15:56:45.350665 2989596 torch/_dynamo/exc.py:304] [18/0] Adding a graph break.
+device=cuda backend=inductor
+variant                                  ms   peak MiB  max grad diff
+eager                                 656.4      34048  0.00e+00
+eager + full layer ckpt               861.2      38735  1.14e-05
+eager + selective layer ckpt          707.9      39516  1.06e-05
+compile, memory budget 1.0            707.3      36783  1.91e-05
+compile, memory budget 0.5            757.0      35219  1.91e-05
+compile, memory budget 0.0            890.2      35218  1.91e-05
