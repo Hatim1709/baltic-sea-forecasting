@@ -51,7 +51,8 @@ def main():
     device = torch.device('cuda', int(os.environ.get('LOCAL_RANK', '0')) if distributed else 0)
     torch.cuda.set_device(device)
     if distributed:
-        dist.init_process_group('nccl')
+        # Bind this rank to its GPU so barrier() and NCCL don't have to guess.
+        dist.init_process_group('nccl', device_id=device)
     try:
         with torch.inference_mode():
             if a.synthetic:
