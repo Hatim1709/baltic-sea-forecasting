@@ -1,7 +1,7 @@
-# Experimental two-rank GraphEFM training
+# Experimental N-rank GraphEFM training
 
 This path runs the existing `GraphEFM.training_step` on real configured data
-with two cooperating processes. It includes the probabilistic encoder,
+with a configurable number of cooperating processes. It includes the encoder,
 sampled latent representation, decoder, likelihood, optional learned prior
 and KL term, backward pass and AdamW update. It does not use Lightning DDP or
 divide different examples between processes.
@@ -11,7 +11,7 @@ divide different examples between processes.
 Each interaction layer computes receiver-owned node/edge rows and exchanges
 the remote sender features it needs. Its outputs are differentiably assembled
 in global order before the next existing model operation. The same parameters
-are shared by both ranks. One explicit SUM reduction combines their parameter
+are shared by all ranks. One explicit SUM reduction combines their parameter
 gradients after backpropagation.
 
 **Full node/edge representations at layer boundaries and the original
@@ -94,6 +94,54 @@ synchronized, so full-shaped latent sampling is shared between graph ranks.
 The receiver-owned wrappers must not consume random numbers. Standard MLP
 MC-dropout must remain disabled for this mode.
 
+## Choose another process/GPU count
+
+Set `torchrun --nproc-per-node=K` and supply an owner artifact with exactly
+`partition_count=K`. One process uses one visible CUDA device. Owner schema 2
+remains the historical two-partition format; schema 3 accepts a positive
+partition count, including one. The loader checks the graph fingerprint,
+namespaces, integer labels and agreement with the actual process group.
+The legacy preparation CLI above still generates two-way plans. Use the
+separate N-way producer to generate plans for other counts; changing the
+launch count does not repartition an existing artifact.
+
+Each relation now has sorted send/receive sender IDs and local indices per
+peer, matching schedule contract v1. The runtime derives these schedules
+from the checked graph and owner arrays, without importing a partitioner.
+It posts all nonempty peer operations in one batch. Backward returns each
+peer's halo derivatives and adds contributions when a sender is used by
+multiple peers. Empty local relations and ranks with no peers participate
+in the global collectives. A collective during layer installation initializes
+the communicator before the first sparse NCCL point-to-point batch.
+
+The global tensor interface and replicated embeddings remain unchanged.
+Supporting N processes does not establish strong scaling, a larger feasible
+model, mixed precision, checkpointing or sparse-attention integration.
+
+The focused gate runs actual InteractionNet, PropagationNet and FlexibleNet
+operators with sum/mean aggregation, duplicate edges, unequal ownership,
+one-way traffic and empty local work. It also executes the original
+hierarchical GraphEFM equations, including the encoder, learned prior,
+decoder, two forecast steps and two AdamW updates, in a no-I/O fixture.
+Outputs, losses, input and parameter derivatives, updated parameters and
+optimizer state are compared to the serial reference in float64 with
+`rtol=2e-8, atol=2e-9`. The fixture's two-step test does not extend the
+production runner's one-step restriction.
+
+```bash
+# Real CPU/Gloo; one, two, three and four separate processes.
+python -m pytest --noconftest tests/test_graph_parallel_nway.py -q
+
+# Same gates on an allocation with four visible CUDA devices.
+NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3,4 \
+  python -m pytest --noconftest tests/test_graph_parallel_nway.py -q
+```
+
+In a socket-restricted environment, explicitly set
+`NJORD_TEST_BACKEND=filetest` for the CPU gate. That substitutes a test-only
+FileStore transport; a pass is numerical/process-level evidence, not a
+Gloo/NCCL or GPU performance result. GPU runs remain a separate gate.
+
 Before the first distributed step, each rank executes a disposable serial
 reference from identical weights, batch and RNG state. It then restores the
 RNG and runs the partitioned step. The check compares loss, predicted means
@@ -117,9 +165,9 @@ agree. The report retains per-tensor absolute errors, relative L2 errors,
 scaled bounds and pointwise mismatch counts. CUDA correctness runs disable
 TF32. These checks do not imply bitwise identity of float32 reductions.
 
-The distributed loss is divided by two before backward. Differentiable
+The distributed loss is divided by the process-group size before backward. Differentiable
 boundary assembly accumulates replica derivative contributions, while
-`sum_parameter_gradients` combines the two local contributions exactly once.
+`sum_parameter_gradients` combines all local contributions exactly once.
 Do not wrap this runner in DDP or add another gradient averaging mechanism.
 
 CPU/Gloo can exercise the same entry point when the real data dependencies

@@ -125,7 +125,7 @@ def read_topology(graph_dir):
     return counts, relations
 
 
-def _owners(value, count, label):
+def _owners(value, count, label, partition_count=2):
     if not isinstance(value, torch.Tensor) or value.dtype not in (
         torch.int32,
         torch.int64,
@@ -134,9 +134,11 @@ def _owners(value, count, label):
     value = value.to(device="cpu", dtype=torch.long)
     if (
         value.shape != (count,)
-        or not torch.isin(value, torch.tensor([0, 1])).all()
+        or not ((value >= 0) & (value < partition_count)).all()
     ):
-        raise ValueError(f"{label}: expected {count} owners in {{0, 1}}")
+        raise ValueError(
+            f"{label}: expected {count} owners in [0, {partition_count})"
+        )
     return value
 
 
@@ -253,21 +255,35 @@ def geometric_mesh0(graph_dir):
     return owners
 
 
-def load_owners(path, graph_dir_path):
+def load_owners(path, graph_dir_path, expected_partitions=None):
     """Load a whole-graph plan and reject a different topology/geometry."""
     path = Path(path)
     if path.is_dir():
         path = path / "owners.pt"
     data = torch.load(path, map_location="cpu", weights_only=True)
-    if data.get("schema_version") != 2 or data.get("partition_count") != 2:
-        raise ValueError("Expected a version-2, two-rank owner artifact")
+    if not isinstance(data, dict):
+        raise ValueError("Expected a whole-graph owner artifact dictionary")
+    parts = data.get("partition_count")
+    if isinstance(parts, bool) or not isinstance(parts, int) or parts < 1:
+        raise ValueError("partition_count must be a positive integer")
+    schema = data.get("schema_version")
+    if schema not in (2, 3) or (schema == 2 and parts != 2):
+        raise ValueError("Expected schema 2 with two ranks or schema 3")
+    if expected_partitions is not None and parts != expected_partitions:
+        raise ValueError(
+            f"Owner plan has {parts} partitions, but execution has "
+            f"{expected_partitions} ranks"
+        )
     if data.get("graph_fingerprint") != graph_fingerprint(graph_dir_path):
         raise ValueError("Owner plan and model graph fingerprints differ")
     counts, _ = read_topology(graph_dir_path)
-    owners = data["node_owner"]
-    if set(owners) != set(counts):
+    owners = data.get("node_owner")
+    if not isinstance(owners, dict) or set(owners) != set(counts):
         raise ValueError("Owner plan has wrong node-type namespaces")
-    return {name: _owners(owners[name], n, name) for name, n in counts.items()}
+    return {
+        name: _owners(owners[name], n, name, parts)
+        for name, n in counts.items()
+    }
 
 
 def _legacy_mesh0_fingerprint(graph_dir):

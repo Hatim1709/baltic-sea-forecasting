@@ -1,4 +1,4 @@
-"""Two-rank receiver-owned execution of the existing Njord graph layers.
+"""N-rank receiver-owned execution of the existing Njord graph layers.
 
 This integration bridge keeps the model's global tensor interface: layer
 boundaries and feature embedders remain replicated. Edge/receiver MLP work is
@@ -29,14 +29,8 @@ _TAGS = count()
 def _group_info(group):
     if not dist.is_available() or not dist.is_initialized():
         raise RuntimeError("Initialize torch.distributed before graph sharding")
-    if dist.get_world_size(group) != 2:
-        raise ValueError(
-            "The initial graph-parallel backend requires two ranks"
-        )
     rank = dist.get_rank(group)
-    peer = 1 - rank
-    global_peer = peer if group is None else dist.get_global_rank(group, peer)
-    return rank, global_peer
+    return rank, dist.get_world_size(group)
 
 
 def _integer_ids(value, label):
@@ -62,24 +56,43 @@ class ReceiverPartition:
     send_local_indices: torch.Tensor
     send_ids: torch.Tensor
     recv_ids: torch.Tensor
+    send_ids_by_peer: Dict[int, torch.Tensor]
+    recv_ids_by_peer: Dict[int, torch.Tensor]
+    send_local_indices_by_peer: Dict[int, torch.Tensor]
+    recv_local_indices_by_peer: Dict[int, torch.Tensor]
     receiver_degree: torch.Tensor
     sender_count: int
     receiver_count: int
     edge_count: int
 
 
-def build_receiver_partition(edge_index, sender_owner, receiver_owner, rank):
+def build_receiver_partition(
+    edge_index, sender_owner, receiver_owner, rank, partition_count=2
+):
     """Keep all incoming edges of owned receivers, in original edge order."""
     edges = _integer_ids(edge_index, "edge_index")
     send_owner = _integer_ids(sender_owner, "sender_owner")
     recv_owner = _integer_ids(receiver_owner, "receiver_owner")
-    if rank not in (0, 1):
-        raise ValueError("Rank must be zero or one")
+    if (
+        isinstance(partition_count, bool)
+        or not isinstance(partition_count, int)
+        or partition_count < 1
+    ):
+        raise ValueError("partition_count must be a positive integer")
+    if (
+        isinstance(rank, bool)
+        or not isinstance(rank, int)
+        or not (0 <= rank < partition_count)
+    ):
+        raise ValueError("Rank must be within the partition count")
     if edges.ndim != 2 or edges.shape[0] != 2:
         raise ValueError("edge_index must have shape (2, E)")
     for owners in (send_owner, recv_owner):
-        if owners.ndim != 1 or not ((owners == 0) | (owners == 1)).all():
-            raise ValueError("Ownership must be a vector of zero/one labels")
+        if (
+            owners.ndim != 1
+            or not ((owners >= 0) & (owners < partition_count)).all()
+        ):
+            raise ValueError("Ownership labels must be within partition_count")
     for endpoints, owners in zip(edges, (send_owner, recv_owner)):
         if endpoints.numel() and (
             endpoints.min() < 0 or endpoints.max() >= owners.numel()
@@ -101,6 +114,19 @@ def build_receiver_partition(edge_index, sender_owner, receiver_owner, rank):
         src[(send_owner[src] == rank) & (recv_owner[dst] != rank)],
         sorted=True,
     )
+    send_by_peer, recv_by_peer = {}, {}
+    for peer in range(partition_count):
+        if peer == rank:
+            continue
+        outgoing = torch.unique(
+            src[(send_owner[src] == rank) & (recv_owner[dst] == peer)],
+            sorted=True,
+        )
+        incoming = halo[send_owner[halo] == peer]
+        if outgoing.numel():
+            send_by_peer[peer] = outgoing
+        if incoming.numel():
+            recv_by_peer[peer] = incoming
     return ReceiverPartition(
         owned_sender_ids=owned_src,
         owned_node_ids=owned_dst,
@@ -112,6 +138,14 @@ def build_receiver_partition(edge_index, sender_owner, receiver_owner, rank):
         send_local_indices=src_map[send_ids],
         send_ids=send_ids,
         recv_ids=halo,
+        send_ids_by_peer=send_by_peer,
+        recv_ids_by_peer=recv_by_peer,
+        send_local_indices_by_peer={
+            peer: src_map[ids] for peer, ids in send_by_peer.items()
+        },
+        recv_local_indices_by_peer={
+            peer: src_map[ids] for peer, ids in recv_by_peer.items()
+        },
         receiver_degree=torch.bincount(dst, minlength=recv_owner.numel())[
             owned_dst
         ],
@@ -121,12 +155,14 @@ def build_receiver_partition(edge_index, sender_owner, receiver_owner, rank):
     )
 
 
-def _exchange(send, recv, peer, group, tag):
+def _exchange(sends, receives, peers, group, tag):
+    """Post every nonempty peer operation together, including one-way edges."""
     ops = []
-    if recv.numel():
-        ops.append(dist.P2POp(dist.irecv, recv, peer, group, tag))
-    if send.numel():
-        ops.append(dist.P2POp(dist.isend, send, peer, group, tag))
+    for send, recv, peer in zip(sends, receives, peers):
+        if recv.numel():
+            ops.append(dist.P2POp(dist.irecv, recv, peer, group, tag))
+        if send.numel():
+            ops.append(dist.P2POp(dist.isend, send, peer, group, tag))
     if ops:
         for request in dist.batch_isend_irecv(ops):
             request.wait()
@@ -134,30 +170,51 @@ def _exchange(send, recv, peer, group, tag):
 
 class _HaloExchange(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, owned, send_indices, halo_count, peer, group, tag):
-        ctx.save_for_backward(send_indices)
+    def forward(
+        ctx, owned, send_indices, recv_indices, halo_count, peers, group, tag
+    ):
+        ctx.save_for_backward(*send_indices, *recv_indices)
+        ctx.peer_count = len(peers)
         ctx.owned_count = owned.shape[-2]
-        ctx.peer, ctx.group, ctx.tag = peer, group, tag
-        send = owned.index_select(-2, send_indices).contiguous()
+        ctx.peers, ctx.group, ctx.tag = peers, group, tag
+        sends = [
+            owned.index_select(-2, ids).contiguous() for ids in send_indices
+        ]
+        receives = [
+            owned.new_empty((*owned.shape[:-2], ids.numel(), owned.shape[-1]))
+            for ids in recv_indices
+        ]
+        _exchange(sends, receives, peers, group, tag)
         shape = list(owned.shape)
         shape[-2] = halo_count
-        recv = owned.new_empty(shape)
-        _exchange(send, recv, peer, group, tag)
-        return torch.cat((owned, recv), dim=-2)
+        halo = owned.new_empty(shape)
+        for ids, received in zip(recv_indices, receives):
+            halo.index_copy_(-2, ids, received)
+        return torch.cat((owned, halo), dim=-2)
 
     @staticmethod
     def backward(ctx, gradient):
-        (send_indices,) = ctx.saved_tensors
+        saved = ctx.saved_tensors
+        send_indices = saved[: ctx.peer_count]
+        recv_indices = saved[ctx.peer_count :]
         owned_gradient = gradient[..., : ctx.owned_count, :].contiguous()
         owned_gradient = owned_gradient.clone()
-        send = gradient[..., ctx.owned_count :, :].contiguous()
-        shape = list(gradient.shape)
-        shape[-2] = send_indices.numel()
-        recv = gradient.new_empty(shape)
-        _exchange(send, recv, ctx.peer, ctx.group, ctx.tag + 1)
-        if send_indices.numel():
-            owned_gradient.index_add_(-2, send_indices, recv)
-        return owned_gradient, None, None, None, None, None
+        halo_gradient = gradient[..., ctx.owned_count :, :]
+        sends = [
+            halo_gradient.index_select(-2, ids).contiguous()
+            for ids in recv_indices
+        ]
+        receives = [
+            gradient.new_empty(
+                (*gradient.shape[:-2], ids.numel(), gradient.shape[-1])
+            )
+            for ids in send_indices
+        ]
+        _exchange(sends, receives, ctx.peers, ctx.group, ctx.tag + 1)
+        for ids, received in zip(send_indices, receives):
+            # A sender used on multiple peers gets every contribution once.
+            owned_gradient.index_add_(-2, ids, received)
+        return owned_gradient, None, None, None, None, None, None, None
 
 
 class _AssembleGlobal(torch.autograd.Function):
@@ -196,7 +253,7 @@ class ReceiverOwnedLayer(nn.Module):
         self, layer, edge_index, sender_owner, receiver_owner, group=None
     ):
         super().__init__()
-        rank, peer = _group_info(group)
+        rank, partition_count = _group_info(group)
         if not isinstance(layer, (InteractionNet, FlexibleNet)):
             raise TypeError("Expected an InteractionNet or FlexibleNet layer")
         if hasattr(layer.edge_mlp, "chunk_sizes") or hasattr(
@@ -206,9 +263,17 @@ class ReceiverOwnedLayer(nn.Module):
         if int(layer.num_rec) != len(receiver_owner):
             raise ValueError("Receiver ownership disagrees with layer.num_rec")
         self.plan = build_receiver_partition(
-            edge_index, sender_owner, receiver_owner, rank
+            edge_index, sender_owner, receiver_owner, rank, partition_count
         )
-        self.group, self.peer = group, peer
+        self.group = group
+        peer_ranks = sorted(
+            self.plan.send_ids_by_peer.keys()
+            | self.plan.recv_ids_by_peer.keys()
+        )
+        self.peers = tuple(
+            peer if group is None else dist.get_global_rank(group, peer)
+            for peer in peer_ranks
+        )
         self.tag = 2 * next(_TAGS)
         self.local_layer = layer
         for field in (
@@ -220,6 +285,28 @@ class ReceiverOwnedLayer(nn.Module):
             self.register_buffer(
                 "_" + field, getattr(self.plan, field), persistent=False
             )
+        self._send_buffers, self._recv_buffers = [], []
+        empty = torch.empty(0, dtype=torch.long)
+        for peer in peer_ranks:
+            send_name, recv_name = f"_send_peer_{peer}", f"_recv_peer_{peer}"
+            self.register_buffer(
+                send_name,
+                self.plan.send_local_indices_by_peer.get(peer, empty),
+                persistent=False,
+            )
+            # The metadata contract indexes owned+halo rows; the exchange
+            # indexes its separate halo buffer instead.
+            self.register_buffer(
+                recv_name,
+                self.plan.recv_local_indices_by_peer.get(peer, empty)
+                - self.plan.owned_sender_ids.numel(),
+                persistent=False,
+            )
+            self._send_buffers.append(send_name)
+            self._recv_buffers.append(recv_name)
+        # NCCL's first batched P2P call requires all group ranks. Initialize
+        # the communicator collectively before allowing sparse/idle ranks.
+        dist.barrier(group=group)
         local_edges = torch.stack((self.plan.src_local, self.plan.dst_local))
         count_rec = self.plan.owned_node_ids.numel()
         if isinstance(layer, InteractionNet):
@@ -250,13 +337,21 @@ class ReceiverOwnedLayer(nn.Module):
         source_ids = self._owned_sender_ids.to(send_rep.device)
         receiver_ids = self._owned_node_ids.to(rec_rep.device)
         edge_ids = self._owned_edge_ids.to(edge_rep.device)
-        send_indices = self._send_local_indices.to(send_rep.device)
+        send_indices = tuple(
+            getattr(self, name).to(send_rep.device)
+            for name in self._send_buffers
+        )
+        recv_indices = tuple(
+            getattr(self, name).to(send_rep.device)
+            for name in self._recv_buffers
+        )
         owned_senders = send_rep.index_select(-2, source_ids)
         senders = _HaloExchange.apply(
             owned_senders,
             send_indices,
+            recv_indices,
             self.plan.halo_node_ids.numel(),
-            self.peer,
+            self.peers,
             self.group,
             self.tag,
         )
@@ -323,7 +418,7 @@ def install_graph_parallel(model, owners: Dict[str, torch.Tensor], group=None):
     common input/output grid; separate auxiliary grid namespaces are pending.
     Returns operator counts by graph relation for run provenance.
     """
-    _group_info(group)
+    _, partition_count = _group_info(group)
     if any(isinstance(m, ReceiverOwnedLayer) for m in model.modules()):
         raise ValueError("Graph-parallel adapters are already installed")
     relations = []
@@ -359,7 +454,9 @@ def install_graph_parallel(model, owners: Dict[str, torch.Tensor], group=None):
     # Validate every relation before mutating the model.
     normalized = []
     for name, edges, source, target in relations:
-        build_receiver_partition(edges, owners[source], owners[target], 0)
+        build_receiver_partition(
+            edges, owners[source], owners[target], 0, partition_count
+        )
         normalized.append((name, edges.detach().cpu(), source, target))
     counts = {name: 0 for name, _, _, _ in normalized}
     replacements = {}

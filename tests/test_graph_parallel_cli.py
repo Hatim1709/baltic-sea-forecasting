@@ -12,6 +12,7 @@ import torch
 from neural_lam.train_graph_parallel import (
     _compare_gradient,
     _digest,
+    _launch_geometry,
     _rng_state,
     _set_rng_state,
     main,
@@ -90,10 +91,29 @@ def test_reference_rng_restore_replays_all_cpu_random_sources():
         _set_rng_state(original, device)
 
 
-def test_single_rank_rejected_before_loading_data(monkeypatch):
-    monkeypatch.setenv("WORLD_SIZE", "1")
-    with pytest.raises(RuntimeError, match="Launch exactly two graph ranks"):
+def test_missing_launcher_rejected_before_loading_data(monkeypatch):
+    monkeypatch.delenv("RANK", raising=False)
+    with pytest.raises(RuntimeError, match="Launch with torchrun"):
         main(BASE_ARGS)
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 4])
+def test_launch_geometry_accepts_variable_rank_counts(size):
+    assert _launch_geometry(
+        {"WORLD_SIZE": str(size), "RANK": str(size - 1), "LOCAL_RANK": "0"}
+    ) == (size, size - 1, 0)
+
+
+@pytest.mark.parametrize("size,rank,local", [(0, 0, 0), (2, 2, 0), (2, 0, -1)])
+def test_launch_geometry_rejects_invalid_ranks(size, rank, local):
+    with pytest.raises(RuntimeError, match="Invalid torchrun"):
+        _launch_geometry(
+            {
+                "WORLD_SIZE": str(size),
+                "RANK": str(rank),
+                "LOCAL_RANK": str(local),
+            }
+        )
 
 
 def test_gradient_comparison_accepts_small_reduction_cancellation():

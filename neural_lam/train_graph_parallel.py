@@ -1,4 +1,4 @@
-"""Two-rank GraphEFM training through receiver-owned interaction layers.
+"""N-rank GraphEFM training through receiver-owned interaction layers.
 
 This experimental bridge keeps the original GraphEFM training computation and
 global tensor interfaces. Local interaction computation and halo exchange are
@@ -476,19 +476,36 @@ def _build_data_and_model(args):
     return model, loader, Path(datastore.root_path) / "graphs" / args.graph
 
 
+def _launch_geometry(environ=None):
+    """Validate torchrun ranks without assuming a particular GPU count."""
+    environ = os.environ if environ is None else environ
+    try:
+        size, rank, local_rank = (
+            int(environ[key]) for key in ("WORLD_SIZE", "RANK", "LOCAL_RANK")
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(
+            "Launch with torchrun --nproc-per-node=K; integer WORLD_SIZE, "
+            "RANK and LOCAL_RANK are required"
+        ) from error
+    if size < 1 or not 0 <= rank < size or local_rank < 0:
+        raise RuntimeError("Invalid torchrun world size or rank")
+    return size, rank, local_rank
+
+
 def main(argv=None):
     args = parse_args(argv)
-    if int(os.environ.get("WORLD_SIZE", "1")) != 2:
-        raise RuntimeError(
-            "Launch exactly two graph ranks with torchrun --nproc-per-node=2"
-        )
+    _, _, local_rank = _launch_geometry()
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     use_cuda = args.gp_device == "cuda" or (
         args.gp_device == "auto" and torch.cuda.is_available()
     )
     if use_cuda and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but unavailable")
-    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    if use_cuda and local_rank >= torch.cuda.device_count():
+        raise RuntimeError(
+            f"LOCAL_RANK={local_rank} exceeds the visible CUDA devices"
+        )
     device = (
         torch.device("cuda", local_rank) if use_cuda else torch.device("cpu")
     )
@@ -527,7 +544,9 @@ def _run(args, device):
     model, loader, graph_dir = _build_data_and_model(args)
     if len(loader) == 0:
         raise RuntimeError("The configured training dataset is empty")
-    owners = load_owners(args.partition_dir, graph_dir)
+    owners = load_owners(
+        args.partition_dir, graph_dir, expected_partitions=dist.get_world_size()
+    )
     if model.num_total_grid_nodes != model.num_grid_nodes:
         raise ValueError(
             "The initial owner schema requires identical "

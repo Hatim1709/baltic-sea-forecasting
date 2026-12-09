@@ -185,6 +185,27 @@ def _compare_parameters(actual, expected, label, gradients=False):
             _assert_close(left, right, f"{label} parameter {index}")
 
 
+def _compare_optimizer_state(actual, expected):
+    for actual_group, expected_group in zip(
+        actual.param_groups, expected.param_groups
+    ):
+        for left, right in zip(
+            actual_group["params"], expected_group["params"]
+        ):
+            actual_state, expected_state = (
+                actual.state[left],
+                expected.state[right],
+            )
+            if actual_state.keys() != expected_state.keys():
+                raise AssertionError("Optimizer state keys differ")
+            for name, value in actual_state.items():
+                reference = expected_state[name]
+                if isinstance(value, torch.Tensor):
+                    _assert_close(value, reference, f"optimizer {name}")
+                elif value != reference:
+                    raise AssertionError(f"Optimizer state {name} differs")
+
+
 def _edge_tensor(pairs, device):
     if not pairs:
         return torch.empty((2, 0), dtype=torch.long, device=device)
@@ -259,7 +280,7 @@ def _check_one_layer(gp, case, device):
         expected_loss, actual_loss = _probe_loss(expected), _probe_loss(actual)
         _assert_close(actual_loss, expected_loss, f"{case['name']} loss")
         expected_loss.backward()
-        (actual_loss / WORLD_SIZE).backward()
+        (actual_loss / dist.get_world_size()).backward()
         gp.sum_parameter_gradients(parallel)
         for index, (left, right) in enumerate(
             zip(parallel_inputs, reference_inputs)
@@ -607,9 +628,14 @@ def _capture_model_outputs(model):
     return captured
 
 
-def _check_graph_efm(gp, device):
+def _check_graph_efm(gp, device, optimizer_class=None):
     torch.manual_seed(812)
     parallel, owners = _graph_efm_fixture(device)
+    if dist.get_world_size() != 2:
+        owners = {
+            name: torch.arange(value.numel()) % dist.get_world_size()
+            for name, value in owners.items()
+        }
     reference = copy.deepcopy(parallel)
     original_parameters = list(parallel.parameters())
     counts = gp.install_graph_parallel(parallel, owners)
@@ -623,8 +649,9 @@ def _check_graph_efm(gp, device):
         )
     expected_outputs = _capture_model_outputs(reference)
     actual_outputs = _capture_model_outputs(parallel)
-    expected_optimizer = torch.optim.SGD(reference.parameters(), lr=0.0007)
-    actual_optimizer = torch.optim.SGD(parallel.parameters(), lr=0.0007)
+    optimizer_class = optimizer_class or torch.optim.SGD
+    expected_optimizer = optimizer_class(reference.parameters(), lr=0.0007)
+    actual_optimizer = optimizer_class(parallel.parameters(), lr=0.0007)
 
     for step in range(2):
         torch.manual_seed(901 + step)
@@ -664,7 +691,7 @@ def _check_graph_efm(gp, device):
             for left, right in zip(actual, expected):
                 _assert_close(left, right, f"GraphEFM module output {index}")
         expected_loss.backward()
-        (actual_loss / WORLD_SIZE).backward()
+        (actual_loss / dist.get_world_size()).backward()
         gp.sum_parameter_gradients(parallel)
         for index, (actual, expected) in enumerate(
             zip(actual_inputs, expected_inputs)
@@ -676,6 +703,7 @@ def _check_graph_efm(gp, device):
         expected_optimizer.step()
         actual_optimizer.step()
         _compare_parameters(parallel, reference, "GraphEFM")
+        _compare_optimizer_state(actual_optimizer, expected_optimizer)
 
 
 def _worker(rank, rendezvous, suite, backend):
