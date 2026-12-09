@@ -733,7 +733,22 @@ class GraphEFM(ARProbModel):
         pred_std: (B, num_grid_nodes, d_state) or (d_state,)
         """
         # Sample from variational distribution
-        latent_samples = latent_dist.rsample()  # (B, num_mesh_nodes, d_latent)
+        noise_rows = getattr(self, "latent_noise_rows", None)
+        if noise_rows is None:
+            latent_samples = latent_dist.rsample()
+        else:
+            # Sharded graph parallelism (neural_lam.graph_parallel): this
+            # rank holds a subset of the latent nodes. Draw the noise of all
+            # nodes exactly as rsample would, from the RNG state shared by
+            # all ranks, and keep the rows of this rank.
+            loc = latent_dist.loc
+            noise = torch.distributions.utils._standard_normal(
+                (*loc.shape[:-2], self.latent_noise_count, loc.shape[-1]),
+                dtype=loc.dtype,
+                device=loc.device,
+            ).index_select(-2, noise_rows)
+            latent_samples = loc + noise * latent_dist.scale
+        # (B, num_mesh_nodes, d_latent)
 
         # Compute reconstruction (decoder)
         pred_mean, model_pred_std = self.decoder(

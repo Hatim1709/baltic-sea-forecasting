@@ -183,6 +183,69 @@ torchrun --standalone --nproc-per-node=2 \
   --gp-device cpu
 ```
 
+## Owner-valid mode: no assembly collectives
+
+`install_graph_parallel(model, owners, owner_valid=True)` selects a second
+mode. The assembled mode above all-reduces every layer output, and its
+gradient, onto every rank. Owner-valid mode issues no collective inside the
+training step. It rests on three properties of the GraphEFM objective:
+
+1. A wrapped layer reads only the sender, receiver and edge rows its rank
+   owns. Remote sender rows arrive through the halo exchange from their
+   owner. Rows a rank does not own are never read.
+2. Every operation between two wrapped layers (embedders, projections,
+   residual additions, the latent parameter map, sampling, clamping) maps row
+   `i` of its input to row `i` of its output.
+3. The objective combines rows in two places only: the likelihood sum over
+   grid nodes, weighted by `loss_mask`, and the KL sum over the latent mesh
+   level.
+
+Tensors therefore keep their global shape, but on rank `r` only owned rows
+are meaningful. A layer scatters its owned output rows into zeros locally.
+`mask_owned_reductions` multiplies `loss_mask` by grid ownership and the KL
+entries by ownership of the latent mesh level, so rank `r` computes
+
+```text
+L_r = sum over owned grid rows of the likelihood terms
+      + beta * sum over owned latent rows of the KL terms,     sum_r L_r = L
+```
+
+Each rank calls `backward()` on its own `L_r`, **not** on `L_r / world_size`.
+Derivatives with respect to remote rows flow back through the halo exchange,
+and `sum_parameter_gradients` adds the per-rank parameter gradients:
+`sum_r dL_r/dtheta = dL/dtheta`. The shared model RNG state is still
+required, so that the full-shaped latent sample agrees on owned rows.
+
+Limits of this mode:
+
+- Only the ELBO training objective is covered. CRPS is rejected. Metrics
+  that divide by the mask sum, validation and plotting need globally valid
+  tensors: gather them explicitly with `gather_owned`.
+- The loss on one rank is a partial sum. Use `sum_over_ranks` for logging.
+- Rows a rank does not own hold finite but meaningless values. Any new
+  operation that mixes rows outside a wrapped layer breaks property 2 and
+  must be gathered or masked first.
+- Row-local work between layers is still executed for all rows on every
+  rank; only layer work is divided.
+
+`sum_parameter_gradients` reduces all gradients in flattened buckets (one
+flag collective, then one collective per 64 MiB) in both modes;
+`bucket_bytes=0` selects the earlier per-tensor reduction.
+
+The gate `tests/test_graph_parallel_owner_valid.py` compares this mode with
+the serial layers and the serial GraphEFM objective in float64
+(`rtol=2e-8, atol=2e-9`) for one to four ranks. Layer inputs carry NaN in
+every row the rank does not own, so a read of a non-owned row fails. It
+checks gathered outputs, the summed partial loss, input and parameter
+gradients, AdamW state after repeated updates, the real non-reentrant
+autoregressive checkpoint, and that forward and backward issue zero
+collectives.
+
+```bash
+python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
+NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3   python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
+```
+
 ## Results and subsequent experiments
 
 The runner prints per-rank loss, step time and CUDA allocated/reserved peaks

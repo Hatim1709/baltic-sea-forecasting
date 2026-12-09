@@ -2,12 +2,13 @@
 
 Owner-valid mode removes the all-reduce that assembles every layer output on
 every rank. A rank then holds correct values only on the rows it owns, sums
-the objective over owned rows, and backpropagates its own partial loss. These
-gates compare that against the unmodified serial layers and the serial
-GraphEFM objective in float64:
+the objective over owned rows, and backpropagates its own partial loss.
+Sharded mode additionally stores only the owned rows. These gates compare
+both against the unmodified serial layers and the serial GraphEFM objective
+in float64:
 
-* layer outputs (after an explicit gather), with every row a rank does not
-  own replaced by NaN on input, so any read of a non-owned row fails;
+* layer outputs (after an explicit gather); in owner-valid mode every row a
+  rank does not own is NaN on input, so any read of a non-owned row fails;
 * the sum of the per-rank losses;
 * input gradients and parameter gradients (summed over ranks);
 * parameters and optimizer state after repeated updates;
@@ -61,7 +62,7 @@ def _assert_owner_valid(actual, expected, owner, label, gp):
     )
 
 
-def _check_one_layer(gp, case, device):
+def _check_one_layer(gp, case, device, mode):
     # First-party
     from neural_lam.interaction_net import (
         FlexibleNet,
@@ -101,7 +102,7 @@ def _check_one_layer(gp, case, device):
     layer = layer.to(device=device, dtype=torch.float64)
     reference = copy.deepcopy(layer)
     parallel = gp.ReceiverOwnedLayer(
-        layer, edge_index, sender_owner, receiver_owner, owner_valid=True
+        layer, edge_index, sender_owner, receiver_owner, mode=mode
     ).to(device)
     reference_optimizer = torch.optim.SGD(reference.parameters(), lr=0.017)
     parallel_optimizer = torch.optim.SGD(parallel.parameters(), lr=0.017)
@@ -123,24 +124,58 @@ def _check_one_layer(gp, case, device):
         reference_optimizer.zero_grad(set_to_none=True)
         parallel_optimizer.zero_grad(set_to_none=True)
         expected = reference(*reference_inputs)
-        actual = parallel(
-            *(
-                _poison(leaf, gp.owned_row_mask(owner))
-                for leaf, owner in zip(leaves, input_owners)
+        if mode == "sharded":
+            # Owned rows only, in increasing global order
+            actual = parallel(
+                *(
+                    leaf.index_select(
+                        -2, torch.where(gp.owned_row_mask(owner))[0].to(device)
+                    )
+                    for leaf, owner in zip(leaves, input_owners)
+                )
             )
-        )
+        else:
+            actual = parallel(
+                *(
+                    _poison(leaf, gp.owned_row_mask(owner))
+                    for leaf, owner in zip(leaves, input_owners)
+                )
+            )
         for index, (left, right) in enumerate(
             zip(original._tuple_output(actual), original._tuple_output(expected))
         ):
-            _assert_owner_valid(
-                left,
-                right,
-                output_owners[index],
-                f"{case['name']} output {index}, step {step}",
-                gp,
-            )
+            label = f"{case['name']} output {index}, step {step}"
+            if mode == "sharded":
+                owned = gp.owned_row_mask(output_owners[index]).to(device)
+                original._assert_close(
+                    left, right[..., owned, :], f"{label} owned rows"
+                )
+                original._assert_close(
+                    gp.gather_owned(left, output_owners[index]),
+                    right,
+                    f"{label} gathered",
+                )
+            else:
+                _assert_owner_valid(
+                    left, right, output_owners[index], label, gp
+                )
         expected_loss = original._probe_loss(expected)
-        actual_loss = original._probe_loss(actual)
+        if mode == "sharded":
+            # The probe weights depend on the global row position: place
+            # the owned rows differentiably before probing.
+            placed = []
+            for index, value in enumerate(original._tuple_output(actual)):
+                owned = gp.owned_row_mask(output_owners[index]).to(device)
+                shape = list(value.shape)
+                shape[-2] = owned.numel()
+                placed.append(
+                    value.new_zeros(shape).index_copy(
+                        -2, torch.where(owned)[0], value
+                    )
+                )
+            actual_loss = original._probe_loss(tuple(placed))
+        else:
+            actual_loss = original._probe_loss(actual)
         original._assert_close(
             gp.sum_over_ranks(actual_loss),
             expected_loss,
@@ -226,7 +261,7 @@ class _CollectiveCounter:
         dist.all_reduce = self._original
 
 
-def _check_graph_efm(gp, device, checkpoint):
+def _check_graph_efm(gp, device, checkpoint, mode):
     torch.manual_seed(812)
     parallel, owners = original._graph_efm_fixture(device)
     parts = dist.get_world_size()
@@ -242,7 +277,7 @@ def _check_graph_efm(gp, device, checkpoint):
         )
     reference = copy.deepcopy(parallel)
     original_parameters = list(parallel.parameters())
-    counts = gp.install_graph_parallel(parallel, owners, owner_valid=True)
+    counts = gp.install_graph_parallel(parallel, owners, mode=mode)
     if not counts or any(count == 0 for count in counts.values()):
         raise AssertionError(f"A GraphEFM relation was not adapted: {counts}")
     if {id(value) for value in original_parameters} != {
@@ -251,7 +286,15 @@ def _check_graph_efm(gp, device, checkpoint):
         raise AssertionError("Installation replaced or dropped parameters")
     rank = dist.get_rank()
     grid_owned = owners["grid"] == rank
-    if not torch.equal(
+    if mode == "sharded":
+        if not torch.equal(
+            parallel.loss_mask.cpu(), reference.loss_mask.cpu()[grid_owned]
+        ) or not torch.equal(
+            parallel.grid_static_features.cpu(),
+            reference.grid_static_features.cpu()[grid_owned],
+        ):
+            raise AssertionError("Grid buffers were not sliced to owned rows")
+    elif not torch.equal(
         parallel.loss_mask.cpu(),
         reference.loss_mask.cpu() * grid_owned.unsqueeze(-1),
     ) or not torch.equal(parallel.full_loss_mask, reference.loss_mask):
@@ -283,10 +326,13 @@ def _check_graph_efm(gp, device, checkpoint):
         )
         expected_forward = list(expected_outputs)
         torch.manual_seed(1101 + step)
+        actual_batch = (*actual_inputs, empty, empty, None)
+        if mode == "sharded":
+            actual_batch = gp.shard_batch(parallel, actual_batch)
+            if actual_batch[0].shape[-2] != int(grid_owned.sum()):
+                raise AssertionError("Batch was not sliced to owned grid rows")
         with _CollectiveCounter() as forward_collectives:
-            actual_loss = parallel.training_step(
-                (*actual_inputs, empty, empty, None)
-            )
+            actual_loss = parallel.training_step(actual_batch)
         actual_forward = list(actual_outputs)
         if len(actual_forward) != 6 or len(expected_forward) != 6:
             raise AssertionError(
@@ -385,11 +431,13 @@ def _worker(rank, parts, rendezvous, backend):
     )
     try:
         gp = original._load_real_modules()
-        for case in nway._cases(parts):
-            _check_one_layer(gp, case, device)
+        for mode in ("owner_valid", "sharded"):
+            for case in nway._cases(parts):
+                _check_one_layer(gp, case, device, mode)
         _check_guards(gp, device)
-        _check_graph_efm(gp, device, checkpoint=False)
-        _check_graph_efm(gp, device, checkpoint=True)
+        for mode in ("owner_valid", "sharded"):
+            _check_graph_efm(gp, device, checkpoint=False, mode=mode)
+            _check_graph_efm(gp, device, checkpoint=True, mode=mode)
     finally:
         dist.destroy_process_group()
 
