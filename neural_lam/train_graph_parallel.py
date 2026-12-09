@@ -28,7 +28,14 @@ import torch.distributed as dist
 
 # Local
 from .config import load_config_and_datastores
-from .graph_parallel import install_graph_parallel, sum_parameter_gradients
+from .graph_parallel import (
+    MODES,
+    gather_owned,
+    install_graph_parallel,
+    shard_batch,
+    sum_over_ranks,
+    sum_parameter_gradients,
+)
 from .models.graph_efm import GraphEFM
 from .partition_owners import graph_fingerprint, load_owners
 from .train_model import build_parser
@@ -82,6 +89,13 @@ def parse_args(argv=None):
     parser.add_argument("--gp-timeout-seconds", type=int, default=180)
     parser.add_argument("--gp-rtol", type=float, default=1e-4)
     parser.add_argument("--gp-atol", type=float, default=1e-5)
+    parser.add_argument(
+        "--gp-mode",
+        choices=MODES,
+        default="assembled",
+        help="assembled: all-reduce every layer output; owner_valid: no "
+        "assembly, owned rows are valid; sharded: ranks store owned rows only",
+    )
     parser.add_argument(
         "--gp-skip-first-step-check",
         action="store_true",
@@ -581,7 +595,8 @@ def _run(args, device):
         _set_rng_state(initial_rng, device)
         if device.type == "cuda":
             torch.cuda.empty_cache()
-    installed = install_graph_parallel(model, owners)
+    installed = install_graph_parallel(model, owners, mode=args.gp_mode)
+    partial_loss = args.gp_mode != "assembled"
     if {id(p) for _, p in named_parameters} != {
         id(p) for p in model.parameters()
     }:
@@ -599,8 +614,15 @@ def _run(args, device):
     step = 0
     if rank == 0:
         print(
-            "Experimental graph-parallel boundary bridge: "
-            "full boundary representations remain replicated.",
+            {
+                "assembled": "Experimental graph-parallel boundary bridge: "
+                "full boundary representations remain replicated.",
+                "owner_valid": "Experimental owner-valid graph parallelism: "
+                "no assembly collectives; rows outside a rank's partition "
+                "are undefined.",
+                "sharded": "Experimental sharded graph parallelism: each "
+                "rank stores and processes only the rows it owns.",
+            }[args.gp_mode],
             flush=True,
         )
         print(f"Installed relation/operator counts: {installed}", flush=True)
@@ -634,6 +656,8 @@ def _run(args, device):
                 # Continue the original iterator after the checked first
                 # example; do not reshuffle or discard a second first batch.
                 _same_on_all_ranks(_digest(batch), "checked first device batch")
+            if args.gp_mode == "sharded":
+                batch = shard_batch(model, batch)
             _sync_rng(device)
             optimizer.zero_grad(set_to_none=True)
             if device.type == "cuda":
@@ -645,12 +669,29 @@ def _run(args, device):
             loss, predictions = _step_loss(
                 model, batch, capture_predictions=checking
             )
-            (loss / dist.get_world_size()).backward()
+            if partial_loss:
+                # This rank's part of the objective: sum_r L_r = L
+                loss.backward()
+            else:
+                (loss / dist.get_world_size()).backward()
             sum_parameter_gradients(model)
             optimizer.step()
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             elapsed_ms = 1000 * (time.perf_counter() - start)
+            if partial_loss:
+                # Outside the timed region: global loss and predictions
+                loss = sum_over_ranks(loss)
+                if predictions is not None:
+                    predictions = [
+                        tuple(
+                            gather_owned(x.to(device), owners["grid"]).cpu()
+                            if isinstance(x, torch.Tensor) and x.ndim >= 2
+                            else x
+                            for x in item
+                        )
+                        for item in predictions
+                    ]
             if reference is not None:
                 verification = _check_reference(
                     reference, loss, predictions, named_parameters, args
@@ -709,6 +750,7 @@ def _run(args, device):
     report = {
         "schema_version": 1,
         "scope": "global_boundary_bridge",
+        "mode": args.gp_mode,
         "model": "graph_efm",
         "world_size": dist.get_world_size(),
         "backend": dist.get_backend(),
@@ -739,8 +781,12 @@ def _run(args, device):
         "verification": verification,
         "steps": records,
         "limitations": (
-            "Boundary tensors/embedders remain replicated; smoke records "
-            "are not a warmed-up scaling benchmark."
+            (
+                "Boundary tensors/embedders remain replicated; "
+                if args.gp_mode != "sharded"
+                else "Parameters and the full batch remain replicated; "
+            )
+            + "smoke records are not a warmed-up scaling benchmark."
         ),
     }
     if rank == 0:

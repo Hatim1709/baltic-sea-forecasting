@@ -266,6 +266,10 @@ Limits of both modes:
 flag collective, then one collective per 64 MiB) in both modes;
 `bucket_bytes=0` selects the earlier per-tensor reduction.
 
+The runner selects the mode with `--gp-mode assembled|owner_valid|sharded`
+(default `assembled`); its first-step check then compares the summed loss,
+gathered predictions and reduced gradients with the serial reference.
+
 The gate `tests/test_graph_parallel_owner_valid.py` compares both modes with
 the serial layers and the serial GraphEFM objective in float64
 (`rtol=2e-8, atol=2e-9`) for one to four ranks. In owner-valid mode, layer
