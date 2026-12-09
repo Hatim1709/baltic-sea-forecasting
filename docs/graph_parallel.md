@@ -183,12 +183,13 @@ torchrun --standalone --nproc-per-node=2 \
   --gp-device cpu
 ```
 
-## Owner-valid mode: no assembly collectives
+## Owner-valid and sharded modes: no assembly collectives
 
-`install_graph_parallel(model, owners, owner_valid=True)` selects a second
-mode. The assembled mode above all-reduces every layer output, and its
-gradient, onto every rank. Owner-valid mode issues no collective inside the
-training step. It rests on three properties of the GraphEFM objective:
+`install_graph_parallel(model, owners, mode=...)` selects one of three modes.
+`"assembled"` (default) is the bridge described above: it all-reduces every
+layer output, and its gradient, onto every rank. `"owner_valid"` and
+`"sharded"` issue no collective inside the training step. They rest on three
+properties of the GraphEFM objective:
 
 1. A wrapped layer reads only the sender, receiver and edge rows its rank
    owns. Remote sender rows arrive through the halo exchange from their
@@ -200,10 +201,11 @@ training step. It rests on three properties of the GraphEFM objective:
    grid nodes, weighted by `loss_mask`, and the KL sum over the latent mesh
    level.
 
-Tensors therefore keep their global shape, but on rank `r` only owned rows
-are meaningful. A layer scatters its owned output rows into zeros locally.
-`mask_owned_reductions` multiplies `loss_mask` by grid ownership and the KL
-entries by ownership of the latent mesh level, so rank `r` computes
+In **owner-valid** mode tensors keep their global shape, but on rank `r`
+only owned rows are meaningful. A layer scatters its owned output rows into
+zeros locally. `mask_owned_reductions` multiplies `loss_mask` by grid
+ownership and the KL entries by ownership of the latent mesh level, so rank
+`r` computes
 
 ```text
 L_r = sum over owned grid rows of the likelihood terms
@@ -216,7 +218,32 @@ and `sum_parameter_gradients` adds the per-rank parameter gradients:
 `sum_r dL_r/dtheta = dL/dtheta`. The shared model RNG state is still
 required, so that the full-shaped latent sample agrees on owned rows.
 
-Limits of this mode:
+In **sharded** mode a rank stores only the rows it owns, in increasing
+global order. `shard_model_state` slices the grid static features, the loss
+mask, the mesh static features and the static edge features once (an edge
+belongs to the owner of its receiver). Layers take and return owned rows
+directly, and `shard_batch(model, batch)` slices each batch. All work between
+layers and all stored activations then shrink with the partition, not only
+the layer work. The objective is the same `L_r` without any mask. One detail
+needs care: the latent sample. The serial model draws noise for all latent
+nodes at once, so GraphEFM draws that full noise tensor from the shared RNG
+state and keeps its own rows (`latent_noise_rows`).
+
+```python
+install_graph_parallel(model, owners, mode="sharded")
+optimizer = model.configure_optimizers()["optimizer"]
+for batch in loader:                      # same batch on every rank
+    batch = shard_batch(model, move_to_device(batch))
+    sync_rng()                            # same RNG state on every rank
+    optimizer.zero_grad(set_to_none=True)
+    loss = model.training_step(batch)     # L_r
+    loss.backward()                       # not loss / world_size
+    sum_parameter_gradients(model)
+    optimizer.step()
+    logged = sum_over_ranks(loss)         # L, outside the hot path
+```
+
+Limits of both modes:
 
 - Only the ELBO training objective is covered. CRPS is rejected. Metrics
   that divide by the mask sum, validation and plotting need globally valid
@@ -225,18 +252,23 @@ Limits of this mode:
 - Rows a rank does not own hold finite but meaningless values. Any new
   operation that mixes rows outside a wrapped layer breaks property 2 and
   must be gathered or masked first.
-- Row-local work between layers is still executed for all rows on every
-  rank; only layer work is divided.
+- In owner-valid mode, row-local work between layers is still executed for
+  all rows on every rank; only layer work is divided. Sharded mode divides
+  both.
+- Sharded mode additionally rejects boundary and atmosphere node sets and
+  sampled observation noise, and requires the hierarchical graph. Its sliced
+  buffers make `state_dict()` rank-specific; parameters are unaffected.
+- Every rank still loads the full batch and holds all parameters.
 
 `sum_parameter_gradients` reduces all gradients in flattened buckets (one
 flag collective, then one collective per 64 MiB) in both modes;
 `bucket_bytes=0` selects the earlier per-tensor reduction.
 
-The gate `tests/test_graph_parallel_owner_valid.py` compares this mode with
+The gate `tests/test_graph_parallel_owner_valid.py` compares both modes with
 the serial layers and the serial GraphEFM objective in float64
-(`rtol=2e-8, atol=2e-9`) for one to four ranks. Layer inputs carry NaN in
-every row the rank does not own, so a read of a non-owned row fails. It
-checks gathered outputs, the summed partial loss, input and parameter
+(`rtol=2e-8, atol=2e-9`) for one to four ranks. In owner-valid mode, layer
+inputs carry NaN in every row the rank does not own, so a read of a
+non-owned row fails. It checks gathered outputs, the summed partial loss, input and parameter
 gradients, AdamW state after repeated updates, the real non-reentrant
 autoregressive checkpoint, and that forward and backward issue zero
 collectives.
