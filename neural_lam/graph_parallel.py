@@ -2,12 +2,19 @@
 
 This integration bridge keeps the model's global tensor interface: layer
 boundaries and feature embedders remain replicated. Edge/receiver MLP work is
-partitioned, with differentiable halo exchange, before outputs are assembled
-back into global order. It is not persistent sharding of all GraphEFM state.
+partitioned, with differentiable halo exchange.
 
-Each rank must execute the same model and scalar loss divided by group size.
-After backward, call ``sum_parameter_gradients`` exactly once. Do not also
-wrap this model in DistributedDataParallel, which would reduce twice.
+Two modes exist. In the assembled mode (default) every layer output is
+all-reduced back into global order on every rank, and each rank must execute
+the same model and the scalar loss divided by group size. In the owner-valid
+mode (``owner_valid=True``) no layer output is communicated: tensors keep
+their global shape but are correct only on the rows a rank owns, the
+objective is summed over owned rows, and each rank calls ``backward`` on its
+own partial loss. The halo exchange is the only activation traffic.
+
+In both modes call ``sum_parameter_gradients`` exactly once after backward.
+Do not also wrap this model in DistributedDataParallel, which would reduce
+twice.
 """
 
 # Standard library
@@ -239,6 +246,36 @@ class _AssembleGlobal(torch.autograd.Function):
         return summed.index_select(-2, global_ids), None, None, None
 
 
+class _ScatterOwned(torch.autograd.Function):
+    """Owned rows into a zero tensor of global shape, without communication.
+
+    The result is *owner-valid*: rows owned by this rank hold the layer
+    output, every other row is zero. ``dependency`` is a zero-size reduction
+    of the halo-extended senders; it keeps the halo exchange in the autograd
+    graph of ranks without local edges, without a full-size addition.
+    """
+
+    @staticmethod
+    def forward(ctx, local, dependency, global_ids, total_count):
+        ctx.save_for_backward(global_ids)
+        ctx.dependency_dtype = dependency.dtype
+        shape = list(local.shape)
+        shape[-2] = total_count
+        result = local.new_zeros(shape)
+        result.index_copy_(-2, global_ids, local)
+        return result
+
+    @staticmethod
+    def backward(ctx, gradient):
+        (global_ids,) = ctx.saved_tensors
+        return (
+            gradient.index_select(-2, global_ids),
+            gradient.new_zeros((), dtype=ctx.dependency_dtype),
+            None,
+            None,
+        )
+
+
 class ReceiverOwnedLayer(nn.Module):
     """Execute an existing layer locally and preserve its global tensor API.
 
@@ -247,12 +284,28 @@ class ReceiverOwnedLayer(nn.Module):
     The passed layer becomes ``local_layer`` and retains its MLP parameters.
     Install this adapter after loading ordinary model weights and before
     creating the optimizer. Wrapped checkpoint keys gain ``local_layer``.
+
+    With ``owner_valid=False`` the outputs are assembled on every rank with
+    an all-reduce (forward and backward). With ``owner_valid=True`` no
+    collective is issued: inputs only need to be correct on the rows this
+    rank owns, and outputs are correct on owned rows and zero elsewhere.
+    That is sufficient because this adapter reads owned rows only and
+    receives every remote sender row from its owner. The caller must then
+    restrict each final reduction over nodes to owned rows; see
+    ``mask_owned_reductions``.
     """
 
     def __init__(
-        self, layer, edge_index, sender_owner, receiver_owner, group=None
+        self,
+        layer,
+        edge_index,
+        sender_owner,
+        receiver_owner,
+        group=None,
+        owner_valid=False,
     ):
         super().__init__()
+        self.owner_valid = bool(owner_valid)
         rank, partition_count = _group_info(group)
         if not isinstance(layer, (InteractionNet, FlexibleNet)):
             raise TypeError("Expected an InteractionNet or FlexibleNet layer")
@@ -363,6 +416,23 @@ class ReceiverOwnedLayer(nn.Module):
         )
         # Empty-edge ranks must participate in the halo backward too.
         dependency = senders[..., :0, :].sum()
+        if self.owner_valid:
+            if isinstance(local, tuple):
+                nodes, edges = local
+                return (
+                    _ScatterOwned.apply(
+                        nodes,
+                        dependency,
+                        receiver_ids,
+                        self.plan.receiver_count,
+                    ),
+                    _ScatterOwned.apply(
+                        edges, dependency, edge_ids, self.plan.edge_count
+                    ),
+                )
+            return _ScatterOwned.apply(
+                local, dependency, receiver_ids, self.plan.receiver_count
+            )
         if isinstance(local, tuple):
             nodes, edges = local
             nodes = _AssembleGlobal.apply(
@@ -386,21 +456,131 @@ class ReceiverOwnedLayer(nn.Module):
         )
 
 
-def sum_parameter_gradients(module, group=None):
-    """Sum partial derivatives once; no averaging and no additional DDP."""
+def sum_parameter_gradients(module, group=None, bucket_bytes=64 * 2**20):
+    """Sum partial derivatives once; no averaging and no additional DDP.
+
+    One collective decides which parameters received a gradient on any rank
+    (the others keep ``None``, as before). Gradients are then summed in
+    flattened buckets of at most ``bucket_bytes`` instead of one collective
+    and one host synchronization per parameter tensor. ``bucket_bytes=0``
+    selects the historical per-tensor reduction.
+    """
     _group_info(group)
-    for parameter in module.parameters():
-        flag = torch.tensor(
-            int(parameter.grad is not None),
-            device=parameter.device,
-            dtype=torch.int64,
-        )
-        dist.all_reduce(flag, op=dist.ReduceOp.SUM, group=group)
-        if not flag.item():
+    parameters = list(module.parameters())
+    if not parameters:
+        return
+    if not bucket_bytes:
+        for parameter in parameters:
+            flag = torch.tensor(
+                int(parameter.grad is not None),
+                device=parameter.device,
+                dtype=torch.int64,
+            )
+            dist.all_reduce(flag, op=dist.ReduceOp.SUM, group=group)
+            if not flag.item():
+                continue
+            if parameter.grad is None:
+                parameter.grad = torch.zeros_like(parameter)
+            dist.all_reduce(parameter.grad, op=dist.ReduceOp.SUM, group=group)
+        return
+    flags = torch.tensor(
+        [int(parameter.grad is not None) for parameter in parameters],
+        device=parameters[0].device,
+        dtype=torch.int64,
+    )
+    dist.all_reduce(flags, op=dist.ReduceOp.SUM, group=group)
+    buckets, filled = {}, {}
+    for parameter, flag in zip(parameters, flags.tolist()):
+        if not flag:
             continue
         if parameter.grad is None:
             parameter.grad = torch.zeros_like(parameter)
-        dist.all_reduce(parameter.grad, op=dist.ReduceOp.SUM, group=group)
+        gradient = parameter.grad
+        key = (gradient.device, gradient.dtype)
+        size = gradient.numel() * gradient.element_size()
+        groups = buckets.setdefault(key, [[]])
+        if groups[-1] and filled[key] + size > bucket_bytes:
+            groups.append([])
+            filled[key] = 0
+        groups[-1].append(gradient)
+        filled[key] = filled.get(key, 0) + size
+    for groups in buckets.values():
+        for gradients in groups:
+            flat = torch.cat([gradient.reshape(-1) for gradient in gradients])
+            dist.all_reduce(flat, op=dist.ReduceOp.SUM, group=group)
+            offset = 0
+            for gradient in gradients:
+                size = gradient.numel()
+                gradient.copy_(flat[offset : offset + size].view_as(gradient))
+                offset += size
+
+
+def owned_row_mask(owner, group=None):
+    """Boolean vector over one node namespace: rows this rank owns."""
+    rank, _ = _group_info(group)
+    return _integer_ids(owner, "owner") == rank
+
+
+def gather_owned(value, owner, group=None):
+    """Globally valid copy of an owner-valid tensor (rows on dimension -2).
+
+    One all-reduce of the whole tensor. For verification, metrics and
+    outputs only; never needed inside the training step.
+    """
+    mask = owned_row_mask(owner, group).to(value.device)
+    if mask.numel() != value.shape[-2]:
+        raise ValueError("Owner vector disagrees with the row dimension")
+    result = (value.detach() * mask.to(value.dtype).unsqueeze(-1)).contiguous()
+    if result.numel():
+        dist.all_reduce(result, op=dist.ReduceOp.SUM, group=group)
+    return result
+
+
+def sum_over_ranks(value, group=None):
+    """Sum of a per-rank partial quantity, for example the owned loss."""
+    result = value.detach().clone().contiguous()
+    dist.all_reduce(result, op=dist.ReduceOp.SUM, group=group)
+    return result
+
+
+def mask_owned_reductions(model, owners, group=None):
+    """Restrict the model's two reductions over nodes to owned rows.
+
+    In owner-valid mode every rank holds correct values only on its own
+    rows. The training objective combines rows in exactly two places: the
+    likelihood sum over grid nodes, weighted by ``loss_mask``, and the KL sum
+    over the latent mesh level. Multiplying both by ownership makes each
+    rank compute the partial objective ``L_r`` with ``sum_r L_r = L``.
+    Call ``backward`` on ``L_r`` itself, not on ``L_r / world_size``.
+
+    Only the training objective is covered. Metrics that divide by the mask
+    sum, CRPS and ensemble paths are not, and are rejected or left to the
+    caller to gather with ``gather_owned``.
+    """
+    if getattr(model, "crps_weight", 0.0):
+        raise NotImplementedError(
+            "Owner-valid graph parallelism supports the ELBO objective only"
+        )
+    if getattr(model, "_graph_parallel_owned_masks", False):
+        raise ValueError("Owned-row masks are already installed")
+    loss_mask = getattr(model, "loss_mask", None)
+    if not isinstance(loss_mask, torch.Tensor) or loss_mask.ndim != 2:
+        raise ValueError("Model has no (grid nodes, features) loss_mask")
+    grid = owned_row_mask(owners["grid"], group)
+    if grid.numel() != loss_mask.shape[0]:
+        raise ValueError("Grid ownership disagrees with loss_mask")
+    latent_key = f"mesh_{len(_levels(model.m2m_edge_index)) - 1}"
+    latent = owned_row_mask(owners[latent_key], group)
+    model.register_buffer(
+        "full_loss_mask", loss_mask.detach().clone(), persistent=False
+    )
+    model.loss_mask = loss_mask * grid.to(loss_mask).unsqueeze(-1)
+    model.register_buffer(
+        "kl_node_mask",
+        latent.to(device=loss_mask.device, dtype=loss_mask.dtype).unsqueeze(-1),
+        persistent=False,
+    )
+    model._graph_parallel_owned_masks = True
 
 
 def _levels(value):
@@ -409,7 +589,9 @@ def _levels(value):
     return [value[index] for index in range(len(value))]
 
 
-def install_graph_parallel(model, owners: Dict[str, torch.Tensor], group=None):
+def install_graph_parallel(
+    model, owners: Dict[str, torch.Tensor], group=None, owner_valid=False
+):
     """Adapt all existing Interaction/Propagation/Flexible layers in a model.
 
     Owner keys are ``grid``, ``mesh_0``, ``mesh_1``, ... . Each relation is
@@ -417,6 +599,11 @@ def install_graph_parallel(model, owners: Dict[str, torch.Tensor], group=None):
     accidental cross-level namespace match. The initial bridge supports a
     common input/output grid; separate auxiliary grid namespaces are pending.
     Returns operator counts by graph relation for run provenance.
+
+    ``owner_valid=True`` removes the per-layer assembly collectives and
+    installs the owned-row masks of ``mask_owned_reductions``. Every
+    operation of the model outside the adapted layers must then act on one
+    node row at a time, which holds for the GraphEFM training objective.
     """
     _, partition_count = _group_info(group)
     if any(isinstance(m, ReceiverOwnedLayer) for m in model.modules()):
@@ -485,7 +672,12 @@ def install_graph_parallel(model, owners: Dict[str, torch.Tensor], group=None):
                     )
                 relation, edges, source, target = matches[0]
                 wrapped = ReceiverOwnedLayer(
-                    child, edges, owners[source], owners[target], group
+                    child,
+                    edges,
+                    owners[source],
+                    owners[target],
+                    group,
+                    owner_valid=owner_valid,
                 )
                 replacements[id(child)] = wrapped
                 parent._modules[name] = wrapped
@@ -496,4 +688,6 @@ def install_graph_parallel(model, owners: Dict[str, torch.Tensor], group=None):
     adapt(model)
     if not replacements:
         raise ValueError("No supported graph layers found in the model")
+    if owner_valid:
+        mask_owned_reductions(model, owners, group)
     return counts
