@@ -255,8 +255,10 @@ Limits of both modes:
 - In owner-valid mode, row-local work between layers is still executed for
   all rows on every rank; only layer work is divided. Sharded mode divides
   both.
-- Sharded mode additionally rejects boundary and atmosphere node sets and
-  sampled observation noise, and requires the hierarchical graph. Its sliced
+- Sharded mode additionally rejects separate boundary and atmosphere node
+  sets (`boundary_forced`, `use_atmosphere_g2m`) and sampled observation
+  noise, and requires the hierarchical graph. Atmosphere forcing that is
+  concatenated to the grid features is supported. Its sliced
   buffers make `state_dict()` rank-specific; parameters are unaffected.
 - Every rank still loads the full batch and holds all parameters.
 

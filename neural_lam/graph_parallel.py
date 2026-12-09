@@ -788,13 +788,10 @@ def shard_model_state(model, owners, relations=None, group=None):
         raise NotImplementedError(
             "Sharded graph parallelism supports the ELBO objective only"
         )
-    for flag in (
-        "boundary_forced",
-        "atmosphere_forced",
-        "concat_atmosphere",
-        "use_atmosphere_g2m",
-        "sample_obs_noise",
-    ):
+    # Atmosphere forcing concatenated to the grid features is row-local and
+    # sliced with the batch. Separate boundary or atmosphere node sets would
+    # need their own ownership namespace.
+    for flag in ("boundary_forced", "use_atmosphere_g2m", "sample_obs_noise"):
         if getattr(model, flag, False):
             raise NotImplementedError(
                 f"Sharded graph parallelism does not support {flag}"
