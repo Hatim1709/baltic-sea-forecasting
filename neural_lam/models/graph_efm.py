@@ -255,17 +255,31 @@ class GraphEFM(ARProbModel):
             if getattr(args, "cache_graph_embeddings", False)
             else None
         )
+        # Samples that start from the same previous states (the first step
+        # of the CRPS trajectories and the ELBO step in training, all
+        # ensemble members in evaluation) share everything computed before
+        # the latent sample enters: embeddings, prior, and the decoder up to
+        # its last up GNN (--share_latent_independent, same values)
+        self.share_latent_independent = bool(
+            getattr(args, "share_latent_independent", False)
+        )
 
         # Sites that use sparse attention instead of the original GNN layer
         # (--attention_sites), only implemented for hierarchical graphs
         attention_kwargs = {
             "attention_sites": tuple(getattr(args, "attention_sites", ())),
             "attention_heads": getattr(args, "attention_heads", None),
-            "attention_edge_mode": getattr(
-                args, "attention_edge_mode", "key_value"
-            ),
             "attention_backend": getattr(args, "attention_backend", "scatter"),
             "attention_compile": getattr(args, "attention_compile", False),
+            "attention_edge_assoc": getattr(
+                args, "attention_edge_assoc", False
+            ),
+            "attention_sender_assoc": getattr(
+                args, "attention_sender_assoc", False
+            ),
+            "attention_fold_value": getattr(
+                args, "attention_fold_value", False
+            ),
         }
         if attention_kwargs["attention_sites"] and not self.hierarchical_graph:
             raise ValueError(
@@ -722,6 +736,7 @@ class GraphEFM(ARProbModel):
         forcing_features,
         boundary_forcing,
         atmosphere_forcing,
+        context=None,
     ):
         """
         Perform forward pass and compute loss for one time step
@@ -731,19 +746,31 @@ class GraphEFM(ARProbModel):
         forcing_features: (B, num_grid_nodes, d_forcing)
         boundary_forcing: (B, num_boundary_nodes, d_boundary)
         atmosphere_forcing: (B, num_atmosphere_nodes, d_atmosphere)
+        context: output of latent_independent_step for these previous states
+            and forcing, if already computed
         """
         prev_state = prev_states[:, -1]
         prev_prev_state = (
             prev_states[:, 0] if prev_states.shape[1] > 1 else None
         )
-        # embed all features
-        grid_prev_emb, grid_prev_interior_emb, graph_emb = self.embedd_all(
-            prev_state,
-            prev_prev_state,
-            forcing_features,
-            boundary_forcing,
-            atmosphere_forcing,
-        )
+        if context is None:
+            # embed all features
+            grid_prev_emb, grid_prev_interior_emb, graph_emb = (
+                self.embedd_all(
+                    prev_state,
+                    prev_prev_state,
+                    forcing_features,
+                    boundary_forcing,
+                    atmosphere_forcing,
+                )
+            )
+            decoder_prefix = prior_dist = None
+        else:
+            grid_prev_emb = context["grid_prev_emb"]
+            grid_prev_interior_emb = context["grid_prev_interior_emb"]
+            graph_emb = context["graph_emb"]
+            decoder_prefix = context["decoder_prefix"]
+            prior_dist = context["prior_dist"]
         # embed also including current grid state, for encoder
         grid_current_emb = self.embedd_current(
             prev_state,
@@ -768,12 +795,14 @@ class GraphEFM(ARProbModel):
             grid_prev_emb,
             grid_prev_interior_emb,
             graph_emb,
+            decoder_prefix=decoder_prefix,
         )
         if self.kl_beta > 0:
-            # Compute prior
-            prior_dist = self.prior_model(
-                grid_prev_emb, graph_emb=graph_emb
-            )  # Gaussian, (B, num_mesh_nodes, d_latent)
+            if prior_dist is None:
+                # Compute prior
+                prior_dist = self.prior_model(
+                    grid_prev_emb, graph_emb=graph_emb
+                )  # Gaussian, (B, num_mesh_nodes, d_latent)
 
             # Compute KL
             kl_term = torch.sum(
@@ -794,6 +823,7 @@ class GraphEFM(ARProbModel):
         grid_prev_emb,
         interior_grid_prev_emb,
         graph_emb,
+        decoder_prefix=None,
     ):
         """
         Estimate (masked) likelihood using given distribution over
@@ -822,6 +852,7 @@ class GraphEFM(ARProbModel):
             latent_samples,
             last_state,
             graph_emb,
+            prefix=decoder_prefix,
         )  # both (B, num_grid_nodes, d_state)
 
         # Apply output clamping
@@ -876,6 +907,23 @@ class GraphEFM(ARProbModel):
             prev_state = init_states[:, 1]
         pred_steps = forcing.shape[1]
 
+        # The first ELBO step and the first step of both CRPS trajectories
+        # start from the same states: compute their latent-independent part
+        # once (--share_latent_independent)
+        first_step_context = None
+        if self.share_latent_independent and self.crps_weight > 0:
+            # Same checkpointing policy as the unroll steps: with gradient
+            # checkpointing, its activations are recomputed in backward
+            # (once) instead of kept
+            first_step_context = self.unroll_ckpt_func(
+                self.first_step_context,
+                init_states,
+                forcing,
+                boundary_forcing,
+                atmosphere_forcing,
+                True,  # with_prior
+            )
+
         loss_like_list = []
         loss_kl_list = []
 
@@ -902,6 +950,11 @@ class GraphEFM(ARProbModel):
                 forcing[:, i],
                 boundary_forcing[:, i],
                 atmosphere_forcing[:, i],
+                *(
+                    (first_step_context,)
+                    if i == 0 and first_step_context is not None
+                    else ()
+                ),
             )
             # (B,), (B,), (B, num_grid_nodes, d_state),
             # pred_std is (B, num_grid_nodes, d_state) or (d_state)
@@ -954,6 +1007,7 @@ class GraphEFM(ARProbModel):
                 atmosphere_forcing,
                 target_states,
                 2,
+                first_step_context=first_step_context,
             )
             # (B, S=2, pred_steps, num_grid_nodes, d_f), always 2 samples
 
@@ -994,6 +1048,7 @@ class GraphEFM(ARProbModel):
         forcing,
         boundary_forcing,
         atmosphere_forcing,
+        context=None,
     ):
         """
         Step state one step ahead using prediction model, X_{t-1}, X_t -> X_t+1
@@ -1003,21 +1058,32 @@ class GraphEFM(ARProbModel):
         forcing: (B, num_interior_nodes, forcing_dim)
         boundary_forcing: (B, num_boundary_nodes, boundary_forcing_dim)
         atmosphere_forcing: (B, num_atmosphere_nodes, atmosphere_forcing_dim)
+        context: output of latent_independent_step for these inputs, if
+            already computed (shared between samples)
         """
+        if context is None:
+            # embed all features
+            grid_prev_emb, grid_prev_interior_emb, graph_emb = (
+                self.embedd_all(
+                    prev_state,
+                    prev_prev_state,
+                    forcing,
+                    boundary_forcing,
+                    atmosphere_forcing,
+                )
+            )
 
-        # embed all features
-        grid_prev_emb, grid_prev_interior_emb, graph_emb = self.embedd_all(
-            prev_state,
-            prev_prev_state,
-            forcing,
-            boundary_forcing,
-            atmosphere_forcing,
-        )
-
-        # Compute prior
-        prior_dist = self.prior_model(
-            grid_prev_emb, graph_emb=graph_emb
-        )  # (B, num_mesh_nodes, d_latent)
+            # Compute prior
+            prior_dist = self.prior_model(
+                grid_prev_emb, graph_emb=graph_emb
+            )  # (B, num_mesh_nodes, d_latent)
+            decoder_prefix = None
+        else:
+            grid_prev_emb = context["grid_prev_emb"]
+            grid_prev_interior_emb = context["grid_prev_interior_emb"]
+            graph_emb = context["graph_emb"]
+            prior_dist = context["prior_dist"]
+            decoder_prefix = context["decoder_prefix"]
 
         # Sample from prior
         latent_samples = prior_dist.rsample()
@@ -1030,6 +1096,7 @@ class GraphEFM(ARProbModel):
             latent_samples,
             prev_state,
             graph_emb,
+            prefix=decoder_prefix,
         )  # (B, num_grid_nodes, d_state)
 
         # TODO: Add option for pred_residual,
@@ -1042,6 +1109,72 @@ class GraphEFM(ARProbModel):
 
         return self.sample_next_state(pred_mean, pred_std), pred_std
 
+    def latent_independent_step(
+        self,
+        prev_state,
+        prev_prev_state,
+        forcing,
+        boundary_forcing,
+        atmosphere_forcing,
+        with_prior=True,
+    ):
+        """
+        Everything of one prediction step that does not depend on the latent
+        sample: embeddings, prior distribution (if with_prior) and the
+        decoder's latent-independent part. Samples that start from the same
+        previous states can share it (--share_latent_independent).
+
+        Returns dict, accepted as context by compute_step_loss and
+        predict_step (and for the first step by unroll_prediction_vi)
+        """
+        grid_prev_emb, grid_prev_interior_emb, graph_emb = self.embedd_all(
+            prev_state,
+            prev_prev_state,
+            forcing,
+            boundary_forcing,
+            atmosphere_forcing,
+        )
+        prior_dist = (
+            self.prior_model(grid_prev_emb, graph_emb=graph_emb)
+            if with_prior
+            else None
+        )
+        return {
+            "grid_prev_emb": grid_prev_emb,
+            "grid_prev_interior_emb": grid_prev_interior_emb,
+            "graph_emb": graph_emb,
+            "prior_dist": prior_dist,
+            "decoder_prefix": self.decoder.latent_independent(
+                grid_prev_emb, grid_prev_interior_emb, graph_emb
+            ),
+        }
+
+    def first_step_context(
+        self,
+        init_states,
+        forcing,
+        boundary_forcing,
+        atmosphere_forcing,
+        with_prior=True,
+    ):
+        """
+        latent_independent_step for the first prediction step from
+        init_states, with the inputs selected as in unroll_prediction
+        (boundary and atmosphere forcing only enter if the model uses them)
+        """
+        if self.input_steps == 1:
+            prev_state, prev_prev_state = init_states[:, 0], None
+        else:
+            prev_prev_state, prev_state = init_states[:, 0], init_states[:, 1]
+        return self.latent_independent_step(
+            prev_state,
+            prev_prev_state,
+            forcing[:, 0],
+            boundary_forcing[:, 0] if self.boundary_forced else None,
+            atmosphere_forcing[:, 0] if self.atmosphere_forced else None,
+            with_prior=with_prior,
+        )
+
     def sample_trajectories(
         self,
         init_states,
@@ -1051,6 +1184,7 @@ class GraphEFM(ARProbModel):
         true_states,
         num_traj,
         use_encoder=False,
+        first_step_context=None,
     ):
         """
         init_states: (B, 2, num_grid_nodes, d_f)
@@ -1061,12 +1195,27 @@ class GraphEFM(ARProbModel):
         num_traj: S, number of trajectories to sample
         use_encoder: bool, if latent variables should be sampled from
             var. distribution
+        first_step_context: output of first_step_context for these inputs,
+            shared by the first step of all trajectories. Computed here if
+            --share_latent_independent and not given.
 
         Returns
         traj_means: (B, S, pred_steps, num_grid_nodes, d_f)
         traj_stds: (B, S, pred_steps, num_grid_nodes, d_f) or (d_f)
         """
 
+        if (
+            first_step_context is None
+            and self.share_latent_independent
+            and num_traj > 1
+        ):
+            first_step_context = self.first_step_context(
+                init_states,
+                forcing_features,
+                boundary_forcing,
+                atmosphere_forcing,
+                with_prior=not use_encoder,
+            )
         if use_encoder:
             traj_list = [
                 self.unroll_prediction_vi(
@@ -1075,6 +1224,7 @@ class GraphEFM(ARProbModel):
                     boundary_forcing,
                     atmosphere_forcing,
                     true_states,
+                    first_step_context=first_step_context,
                 )
                 for _ in range(num_traj)
             ]
@@ -1085,6 +1235,7 @@ class GraphEFM(ARProbModel):
                     forcing_features,
                     boundary_forcing,
                     atmosphere_forcing,
+                    first_step_context=first_step_context,
                 )
                 for _ in range(num_traj)
             ]
@@ -1111,6 +1262,7 @@ class GraphEFM(ARProbModel):
         boundary_forcing,
         atmosphere_forcing,
         true_states,
+        first_step_context=None,
     ):
         """
         Roll out prediction, sampling latent var. from variational
@@ -1121,6 +1273,8 @@ class GraphEFM(ARProbModel):
         boundary_forcing: (B, pred_steps, num_boundary_nodes, d_boundary)
         atmosphere_forcing: (B, num_atmosphere_nodes, atmosphere_forcing_dim)
         true_states: (B, pred_steps, num_grid_nodes, d_f)
+        first_step_context: output of first_step_context for these inputs,
+            if already computed (shared between trajectories)
         """
         if self.input_steps == 1:
             prev_state = init_states[:, 0]
@@ -1139,14 +1293,25 @@ class GraphEFM(ARProbModel):
             step_atmosphere_forcing = atmosphere_forcing[:, i]
             current_state = true_states[:, i]
 
-            # embed all features
-            grid_prev_emb, grid_prev_interior_emb, graph_emb = self.embedd_all(
-                prev_state,
-                prev_prev_state,
-                step_forcing,
-                step_boundary_forcing,
-                step_atmosphere_forcing,
-            )
+            if i == 0 and first_step_context is not None:
+                grid_prev_emb = first_step_context["grid_prev_emb"]
+                grid_prev_interior_emb = first_step_context[
+                    "grid_prev_interior_emb"
+                ]
+                graph_emb = first_step_context["graph_emb"]
+                decoder_prefix = first_step_context["decoder_prefix"]
+            else:
+                # embed all features
+                grid_prev_emb, grid_prev_interior_emb, graph_emb = (
+                    self.embedd_all(
+                        prev_state,
+                        prev_prev_state,
+                        step_forcing,
+                        step_boundary_forcing,
+                        step_atmosphere_forcing,
+                    )
+                )
+                decoder_prefix = None
 
             # embed also including current grid state, for encoder
             grid_current_emb = self.embedd_current(
@@ -1174,6 +1339,7 @@ class GraphEFM(ARProbModel):
                 latent_samples,
                 prev_state,
                 graph_emb,
+                prefix=decoder_prefix,
             )  # (B, num_grid_nodes, d_state)
 
             # Apply output clamping

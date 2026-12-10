@@ -825,7 +825,12 @@ class ARModel(pl.LightningModule):
         raise NotImplementedError("No prediction step implemented")
 
     def unroll_prediction(
-        self, init_states, forcing, boundary_forcing, atmosphere_forcing
+        self,
+        init_states,
+        forcing,
+        boundary_forcing,
+        atmosphere_forcing,
+        first_step_context=None,
     ):
         """
         Roll out prediction taking multiple autoregressive steps with model
@@ -833,6 +838,8 @@ class ARModel(pl.LightningModule):
         forcing: (B, pred_steps, num_grid_nodes, d_static_f)
         boundary_forcing: (B, pred_steps, num_boundary_nodes, d_boundary_f)
         atmosphere_forcing:(B, pred_steps, num_atmosphere_nodes, d_atmosphere_f)
+        first_step_context: passed to predict_step in the first step (models
+            that can share latent-independent work between samples)
         """
         if self.input_steps == 1:
             prev_state = init_states[:, 0]
@@ -857,6 +864,11 @@ class ARModel(pl.LightningModule):
             else:
                 atmosphere_forcing_step = None
 
+            extra = (
+                (first_step_context,)
+                if i == 0 and first_step_context is not None
+                else ()
+            )
             pred_state, pred_std = self.unroll_ckpt_func(
                 self.predict_step,
                 prev_state,
@@ -864,6 +876,7 @@ class ARModel(pl.LightningModule):
                 forcing_step,
                 boundary_forcing_step,
                 atmosphere_forcing_step,
+                *extra,
             )
             # state: (B, num_grid_nodes, d_f)
             # pred_std: (B, num_grid_nodes, d_f) or None

@@ -31,7 +31,7 @@ from .models.flow_map import add_flow_map_args
 from .weather_dataset import WeatherDataModule
 from .sparse_attention import INTRA_LAYER_TYPES
 from .attention_sites import SITE_CHOICES
-from .bipartite_attention import BACKENDS, EDGE_MODES
+from .bipartite_attention import BACKENDS
 
 
 MODELS = {
@@ -248,14 +248,6 @@ def main(input_args=None):
         "--attention_heads (default: none)",
     )
     parser.add_argument(
-        "--attention_edge_mode",
-        type=str,
-        default="key_value",
-        choices=EDGE_MODES,
-        help="How edge features enter attention at --attention_sites: added "
-        "to keys and values, or as a per-head score bias (default: key_value)",
-    )
-    parser.add_argument(
         "--attention_backend",
         type=str,
         default="scatter",
@@ -264,8 +256,9 @@ def main(input_args=None):
         "--attention_sites. All compute the same function (results differ "
         "only by rounding): scatter (gather per edge + index_add), csr "
         "(edges sorted by receiver, "
-        "segment reductions), padded (dense padded neighbour rows) "
-        "(default: scatter)",
+        "segment reductions), padded (dense padded neighbour rows), triton "
+        "(fused GPU kernels, nothing stored per edge for backward; needs "
+        "Triton and CUDA) (default: scatter)",
     )
     parser.add_argument(
         "--cache_graph_embeddings",
@@ -273,6 +266,37 @@ def main(input_args=None):
         help="GraphEFM: without gradients (validation, test, forecasting), "
         "embed the static graph once instead of for every step and ensemble "
         "member. Same values; recomputed after every weight change",
+    )
+    parser.add_argument(
+        "--attention_edge_assoc",
+        action="store_true",
+        help="Attention sites: apply the edge projections per receiver "
+        "instead of per edge (associativity; same function and parameters). "
+        "Far less per-edge compute, may keep more activations for backward",
+    )
+    parser.add_argument(
+        "--attention_sender_assoc",
+        action="store_true",
+        help="Attention sites: project receivers instead of senders "
+        "(associativity; same function). Only use with 1-2 attention heads: "
+        "per-edge work and memory grow with the number of heads",
+    )
+    parser.add_argument(
+        "--attention_fold_value",
+        action="store_true",
+        help="Attention sites with receiver residual: fold the value "
+        "projections into the first layer of the node MLP, products formed "
+        "from the parameters in every forward pass (same function and "
+        "parameters, also in training). Only use with 1-2 attention heads. "
+        "With --attention_backend triton it needs --attention_edge_assoc",
+    )
+    parser.add_argument(
+        "--share_latent_independent",
+        action="store_true",
+        help="GraphEFM: compute embeddings, prior and the decoder part before "
+        "the latent once for samples with the same previous states (first "
+        "step of the CRPS trajectories and the ELBO step; all ensemble "
+        "members in evaluation). Same values",
     )
     parser.add_argument(
         "--attention_compile",

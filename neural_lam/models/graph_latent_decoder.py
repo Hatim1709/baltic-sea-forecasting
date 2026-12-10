@@ -93,7 +93,12 @@ class GraphLatentDecoder(BaseGraphLatentDecoder):
         )
 
     def combine_with_latent(
-        self, original_grid_rep, latent_rep, residual_grid_rep, graph_emb
+        self,
+        original_grid_rep,
+        latent_rep,
+        residual_grid_rep,
+        graph_emb,
+        mesh_prefix=None,
     ):
         """
         Combine the grid representation with representation of latent variable.

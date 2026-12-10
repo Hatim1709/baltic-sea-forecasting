@@ -25,6 +25,22 @@ import torch.nn.functional as F
 
 # First-party
 from neural_lam.bipartite_attention import BACKENDS, BipartiteEdgeAttention
+
+# The float64 reference tests below run the PyTorch backends; the triton
+# kernels compute in float32 and are tested in test_triton_attention.py
+TORCH_BACKENDS = tuple(b for b in BACKENDS if b != "triton")
+
+# torch < 2.7: the CPU code generator of torch.compile (inductor C++) fails
+# on the backward of scatter additions (an AssertionError in PyTorch's code
+# generator); torch 2.7 compiles them. These tests run on CPU tensors.
+OLD_TORCH_CPU_COMPILE = tuple(
+    int(x) for x in torch.__version__.split("+")[0].split(".")[:2]
+) < (2, 7)
+xfail_old_cpu_compile = pytest.mark.xfail(
+    OLD_TORCH_CPU_COMPILE,
+    reason="torch < 2.7 inductor CPU backend fails on scatter backward",
+    strict=False,
+)
 from neural_lam.sparse_attention import StaticEdgeAttention
 
 # Bipartite fixture: 5 senders, 6 receivers, different widths everywhere.
@@ -33,16 +49,11 @@ from neural_lam.sparse_attention import StaticEdgeAttention
 # the edge list (max + 1 = 5) would be wrong. Edge 3->1 appears twice.
 SENDERS = [0, 1, 2, 4, 3, 3, 1, 0, 2, 4, 1]
 RECEIVERS = [0, 0, 0, 0, 1, 1, 1, 3, 4, 4, 4]
-SINGLE_EDGE = 7  # the only edge into receiver 3
 ISOLATED = (2, 5)
 B, N_SEND, N_REC = 2, 5, 6
 SEND_DIM, REC_DIM, EDGE_DIM, HEADS = 12, 8, 6, 2
 
-MODES = [
-    (edge_mode, residual)
-    for edge_mode in ("key_value", "bias")
-    for residual in ("receiver", "aggregate")
-]
+RESIDUALS = ["receiver", "aggregate"]
 
 
 def assert_close(actual, expected, atol=1e-10, rtol=1e-9):
@@ -54,7 +65,7 @@ def edge_index():
     return torch.tensor([SENDERS, RECEIVERS], dtype=torch.long)
 
 
-def make_layer(edge_index, edge_mode, residual, seed=0, **kwargs):
+def make_layer(edge_index, residual, seed=0, **kwargs):
     torch.manual_seed(seed)
     return BipartiteEdgeAttention(
         edge_index,
@@ -64,7 +75,6 @@ def make_layer(edge_index, edge_mode, residual, seed=0, **kwargs):
         HEADS,
         num_rec=N_REC,
         residual=residual,
-        edge_mode=edge_mode,
         **kwargs,
     ).double()
 
@@ -85,12 +95,8 @@ def reference_aggregate(layer, send, rec, edges, edge_index):
     query = F.linear(rec, layer.q_proj.weight, layer.q_proj.bias)
     key = F.linear(send, layer.k_proj.weight, layer.k_proj.bias)
     value = F.linear(send, layer.v_proj.weight, layer.v_proj.bias)
-    key_value = layer.edge_mode == "key_value"
-    if key_value:
-        key_edge = F.linear(edges, layer.k_edge.weight)
-        value_edge = F.linear(edges, layer.v_edge.weight)
-    else:
-        score_bias = F.linear(edges, layer.edge_bias.weight)  # (B, M, H)
+    key_edge = F.linear(edges, layer.k_edge.weight)
+    value_edge = F.linear(edges, layer.v_edge.weight)
 
     samples = []
     for b in range(rec.shape[0]):
@@ -103,20 +109,14 @@ def reference_aggregate(layer, send, rec, edges, edge_index):
             heads = []
             for h in range(layer.num_heads):
                 sl = slice(h * d_k, (h + 1) * d_k)
-                keys, values, biases = [], [], []
+                keys, values = [], []
                 for m in incoming:
-                    k_m = key[b, sender[m], sl]
-                    v_m = value[b, sender[m], sl]
-                    if key_value:
-                        k_m = k_m + key_edge[b, m, sl]
-                        v_m = v_m + value_edge[b, m, sl]
-                        biases.append(rec.new_zeros(()))
-                    else:
-                        biases.append(score_bias[b, m, h])
-                    keys.append(k_m)
-                    values.append(v_m)
+                    keys.append(key[b, sender[m], sl] + key_edge[b, m, sl])
+                    values.append(
+                        value[b, sender[m], sl] + value_edge[b, m, sl]
+                    )
                 scores = torch.stack(keys) @ query[b, i, sl] / math.sqrt(d_k)
-                weights = torch.softmax(scores + torch.stack(biases), dim=0)
+                weights = torch.softmax(scores, dim=0)
                 heads.append(weights @ torch.stack(values))
             rows.append(torch.cat(heads))
         samples.append(torch.stack(rows))
@@ -136,14 +136,14 @@ def loss_fn(output, target):
     return ((output - target) ** 2 * weights).mean()
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("edge_mode,residual", MODES)
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
+@pytest.mark.parametrize("residual", RESIDUALS)
 def test_training_step_matches_reference(
-    edge_index, edge_mode, residual, backend
+    edge_index, residual, backend
 ):
     """Outputs, loss, input + parameter gradients and one AdamW update."""
     layer = make_layer(
-        edge_index, edge_mode, residual, seed=41, backend=backend
+        edge_index, residual, seed=41, backend=backend
     )
     reference = copy.deepcopy(layer)
     out_dim = REC_DIM if residual == "receiver" else SEND_DIM
@@ -182,12 +182,12 @@ def test_training_step_matches_reference(
         assert_close(param, ref_params[name])
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("edge_mode,residual", MODES)
-def test_receivers_without_edges(edge_index, edge_mode, residual, backend):
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
+@pytest.mark.parametrize("residual", RESIDUALS)
+def test_receivers_without_edges(edge_index, residual, backend):
     """a_i = 0, so the output is h_i + MLP([h_i, 0]) or MLP([h_i, 0])."""
     layer = make_layer(
-        edge_index, edge_mode, residual, seed=43, backend=backend
+        edge_index, residual, seed=43, backend=backend
     )
     send, rec, edges, _ = make_inputs(2, layer.out_dim)
     out = layer(send, rec, edges)
@@ -211,16 +211,16 @@ def test_receiver_count_comes_from_the_inputs(edge_index):
     assert_close(out, reference_forward(layer, send, rec, edges, edge_index))
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("edge_mode,residual", MODES)
-def test_edge_order_permutation(edge_index, edge_mode, residual, backend):
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
+@pytest.mark.parametrize("residual", RESIDUALS)
+def test_edge_order_permutation(edge_index, residual, backend):
     """Reordering edges (with their features) must not change anything."""
     layer = make_layer(
-        edge_index, edge_mode, residual, seed=53, backend=backend
+        edge_index, residual, seed=53, backend=backend
     )
     perm = torch.randperm(edge_index.shape[1])
     permuted = make_layer(
-        edge_index[:, perm], edge_mode, residual, backend=backend
+        edge_index[:, perm], residual, backend=backend
     )
     permuted.load_state_dict(layer.state_dict())
 
@@ -244,34 +244,17 @@ def test_edge_order_permutation(edge_index, edge_mode, residual, backend):
         assert_close(param.grad, p_params[name].grad)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("edge_mode,residual", MODES)
-def test_samples_are_independent(edge_index, edge_mode, residual, backend):
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
+@pytest.mark.parametrize("residual", RESIDUALS)
+def test_samples_are_independent(edge_index, residual, backend):
     layer = make_layer(
-        edge_index, edge_mode, residual, seed=59, backend=backend
+        edge_index, residual, seed=59, backend=backend
     )
     send, rec, edges, _ = make_inputs(5, layer.out_dim)
     batched = layer(send, rec, edges)
     for b in range(B):
         one = slice(b, b + 1)
         assert_close(batched[one], layer(send[one], rec[one], edges[one]))
-
-
-def test_bias_mode_uses_edges_only_in_the_weights(edge_index):
-    """A receiver with one incoming edge has weight 1 whatever the score.
-
-    In bias mode that edge's features therefore cannot affect the output and
-    get an exactly zero gradient. In key_value mode they enter the value.
-    """
-    for edge_mode, expect_zero in (("bias", True), ("key_value", False)):
-        layer = make_layer(edge_index, edge_mode, "receiver", seed=61)
-        send, rec, edges, target = make_inputs(6, REC_DIM)
-        edges.requires_grad_()
-        loss_fn(layer(send, rec, edges), target).backward()
-        single = edges.grad[:, SINGLE_EDGE].abs().max().item()
-        others = edges.grad[:, :SINGLE_EDGE].abs().max().item()
-        assert others > 0
-        assert (single == 0) == expect_zero, (edge_mode, single)
 
 
 def test_reproduces_static_edge_attention():
@@ -321,18 +304,14 @@ def test_reproduces_static_edge_attention():
 
 def test_default_parameters_and_count(edge_index):
     """No key or value bias by default; parameter count as documented."""
-    for edge_mode in ("key_value", "bias"):
-        layer = make_layer(edge_index, edge_mode, "aggregate")
-        assert layer.k_proj.bias is None and layer.v_proj.bias is None
-        out = SEND_DIM
-        attention = REC_DIM * out + out + 2 * SEND_DIM * out
-        if edge_mode == "key_value":
-            attention += 2 * EDGE_DIM * out
-        else:
-            attention += EDGE_DIM * HEADS
-        # Linear, SiLU, Linear, LayerNorm
-        mlp = (REC_DIM + out) * out + out + out * out + out + 2 * out
-        assert sum(p.numel() for p in layer.parameters()) == attention + mlp
+    layer = make_layer(edge_index, "aggregate")
+    assert layer.k_proj.bias is None and layer.v_proj.bias is None
+    out = SEND_DIM
+    attention = REC_DIM * out + out + 2 * SEND_DIM * out
+    attention += 2 * EDGE_DIM * out  # edge features in keys and values
+    # Linear, SiLU, Linear, LayerNorm
+    mlp = (REC_DIM + out) * out + out + out * out + out + 2 * out
+    assert sum(p.numel() for p in layer.parameters()) == attention + mlp
 
 
 def test_invalid_configuration_is_rejected(edge_index):
@@ -347,8 +326,6 @@ def test_invalid_configuration_is_rejected(edge_index):
         build(num_heads=3)  # 8 is not divisible by 3
     with pytest.raises(ValueError):
         build(residual="sender")
-    with pytest.raises(ValueError):
-        build(edge_mode="value")
     with pytest.raises(ValueError):
         build(num_rec=N_REC - 2)  # edge list needs at least 5 receivers
 
@@ -369,15 +346,15 @@ CUDA = pytest.param(
 
 
 @pytest.mark.parametrize("device", ["cpu", CUDA])
-@pytest.mark.parametrize("edge_mode,residual", MODES)
-def test_bf16_autocast_training_step(edge_index, edge_mode, residual, device):
+@pytest.mark.parametrize("residual", RESIDUALS)
+def test_bf16_autocast_training_step(edge_index, residual, device):
     """bf16 autocast forward/backward stays close to the float32 loop.
 
     Errors are measured relative to the largest reference entry. On CPU they
     are below 0.9% for outputs and 1.6% for gradients over 20 seeds, so 5%
     leaves a margin without hiding a wrong formula.
     """
-    layer = make_layer(edge_index, edge_mode, residual, seed=71)
+    layer = make_layer(edge_index, residual, seed=71)
     layer = layer.float().to(device)
     inputs = [t.float().to(device) for t in make_inputs(9, layer.out_dim)]
     target = inputs[3]
@@ -421,20 +398,19 @@ def run_training_step(layer, inputs):
     return output, (send.grad, rec.grad, edges.grad)
 
 
-@pytest.mark.parametrize("edge_mode,residual", MODES)
-def test_single_edge_receivers_skip_the_scores(edge_mode, residual):
+@pytest.mark.parametrize("residual", RESIDUALS)
+def test_single_edge_receivers_skip_the_scores(residual):
     """
     With at most one edge per receiver the softmax is exactly 1, so the
     layer skips queries, keys and the softmax. Outputs and all gradients must
     be bitwise equal to the general path, which is forced on a copy.
     """
     edge_index = torch.tensor([SINGLE_SENDERS, SINGLE_RECEIVERS])
-    fast = make_layer(edge_index, edge_mode, residual)
+    fast = make_layer(edge_index, residual)
     assert fast.single_edge
     frozen = {n for n, p in fast.named_parameters() if not p.requires_grad}
     expected = {"q_proj.weight", "q_proj.bias", "k_proj.weight"}
-    if edge_mode == "key_value":
-        expected.add("k_edge.weight")
+    expected.add("k_edge.weight")
     assert frozen == expected
 
     general = copy.deepcopy(fast)
@@ -455,11 +431,9 @@ def test_single_edge_receivers_skip_the_scores(edge_mode, residual):
             assert param.grad is not None, name
             assert torch.equal(param.grad, general_params[name].grad), name
 
-    # The edge features keep a gradient in both modes (the edge embedder
-    # upstream needs one for DDP); in bias mode it is exactly zero
-    assert grads_fast[2] is not None
-    if edge_mode == "bias":
-        assert grads_fast[2].abs().max() == 0
+    # The edge features keep a gradient (they enter the values); the edge
+    # embedder upstream needs one for DDP
+    assert grads_fast[2] is not None and grads_fast[2].abs().max() > 0
 
     # And it still matches the explicit reference
     send, rec, edges, _ = inputs
@@ -469,12 +443,12 @@ def test_single_edge_receivers_skip_the_scores(edge_mode, residual):
 
 
 def test_general_path_when_any_receiver_has_several_edges(edge_index):
-    layer = make_layer(edge_index, "key_value", "receiver")
+    layer = make_layer(edge_index, "receiver")
     assert not layer.single_edge
     assert all(p.requires_grad for p in layer.parameters())
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
 def test_receiver_count_comes_from_the_inputs_for_every_backend(
     edge_index, backend
 ):
@@ -491,22 +465,22 @@ def test_receiver_count_comes_from_the_inputs_for_every_backend(
 
 def test_backends_keep_the_checkpoint_format(edge_index):
     """Same parameters and state_dict keys: checkpoints load across backends."""
-    for edge_mode in ("key_value", "bias"):
-        layers = [
-            make_layer(edge_index, edge_mode, "receiver", backend=backend)
-            for backend in BACKENDS
-        ]
-        keys = [list(layer.state_dict()) for layer in layers]
-        assert all(k == keys[0] for k in keys)
-        for layer in layers[1:]:
-            layer.load_state_dict(layers[0].state_dict())
+    layers = [
+        make_layer(edge_index, "receiver", backend=backend)
+        for backend in TORCH_BACKENDS
+    ]
+    keys = [list(layer.state_dict()) for layer in layers]
+    assert all(k == keys[0] for k in keys)
+    for layer in layers[1:]:
+        layer.load_state_dict(layers[0].state_dict())
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@xfail_old_cpu_compile
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
 def test_compiled_aggregation_matches_reference(edge_index, backend):
     """torch.compile of the aggregation: same outputs and gradients."""
     layer = make_layer(
-        edge_index, "key_value", "receiver", seed=61, backend=backend,
+        edge_index, "receiver", seed=61, backend=backend,
         compile_aggregation=True,
     )
     reference = copy.deepcopy(layer)
@@ -527,3 +501,131 @@ def test_compiled_aggregation_matches_reference(edge_index, backend):
     assert_close(
         outs[1], reference_forward(reference, send, rec, edges, edge_index)
     )
+
+
+ASSOC = [
+    {"edge_assoc": True},
+    {"sender_assoc": True},
+    {"edge_assoc": True, "sender_assoc": True},
+]
+
+
+@pytest.mark.parametrize("assoc", ASSOC)
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
+@pytest.mark.parametrize("residual", RESIDUALS)
+@pytest.mark.parametrize("biases", [False, True])
+def test_associative_variants_compute_the_same_function(
+    edge_index, assoc, backend, residual, biases
+):
+    """
+    edge_assoc / sender_assoc move projections from edges and senders to the
+    receivers (associativity): outputs, input gradients and parameter
+    gradients equal the default layer and the loop reference.
+    """
+    kw = {"key_bias": biases, "value_bias": biases, "backend": backend}
+    default = make_layer(edge_index, residual, seed=67, **kw)
+    variant = make_layer(edge_index, residual, seed=67, **kw, **assoc)
+    inputs = make_inputs(9, default.out_dim)
+    out_default, grads_default = run_training_step(default, inputs)
+    out_variant, grads_variant = run_training_step(variant, inputs)
+
+    assert_close(out_variant, out_default)
+    for a, b in zip(grads_variant, grads_default):
+        assert_close(a, b)
+    default_params = dict(default.named_parameters())
+    for name, param in variant.named_parameters():
+        expected = default_params[name].grad
+        if name == "k_proj.bias":
+            # The softmax cancels a key bias: its gradient is zero (up to
+            # round-off) in both
+            assert param.grad.abs().max() < 1e-12
+            assert expected.abs().max() < 1e-12
+        else:
+            assert_close(param.grad, expected)
+    send, rec, edges, _ = inputs
+    assert_close(
+        out_variant, reference_forward(variant, send, rec, edges, edge_index)
+    )
+
+
+@xfail_old_cpu_compile
+@pytest.mark.parametrize("assoc", ASSOC)
+def test_associative_variants_compile(edge_index, assoc):
+    variant = make_layer(
+        edge_index, "receiver", seed=71, compile_aggregation=True, **assoc
+    )
+    eager = copy.deepcopy(variant)
+    eager.compile_aggregation = False
+    inputs = make_inputs(10, variant.out_dim)
+    out_compiled, grads_compiled = run_training_step(variant, inputs)
+    out_eager, grads_eager = run_training_step(eager, inputs)
+    assert_close(out_compiled, out_eager)
+    for a, b in zip(grads_compiled, grads_eager):
+        assert_close(a, b)
+
+
+KEY_VARIANTS = [
+    {},
+    {"edge_assoc": True},
+    {"sender_assoc": True},
+    {"edge_assoc": True, "sender_assoc": True},
+]
+
+
+@pytest.mark.parametrize("keys", KEY_VARIANTS)
+@pytest.mark.parametrize("backend", TORCH_BACKENDS)
+@pytest.mark.parametrize("biases", [False, True])
+def test_fold_value_computes_the_same_function(
+    edge_index, keys, backend, biases
+):
+    """
+    fold_value folds W_V and W_E' into the node MLP's first layer, with the
+    products formed from the parameters: outputs, input gradients and the
+    gradients of all parameters equal the default layer.
+    """
+    kw = {"key_bias": biases, "value_bias": biases, "backend": backend}
+    default = make_layer(edge_index, "receiver", seed=73, **kw, **keys)
+    folded = make_layer(
+        edge_index, "receiver", seed=73, fold_value=True, **kw, **keys
+    )
+    assert folded.fold_value
+    inputs = make_inputs(11, default.out_dim)
+    out_default, grads_default = run_training_step(default, inputs)
+    out_folded, grads_folded = run_training_step(folded, inputs)
+    assert_close(out_folded, out_default)
+    for a, b in zip(grads_folded, grads_default):
+        assert_close(a, b)
+    default_params = dict(default.named_parameters())
+    for name, param in folded.named_parameters():
+        if name == "k_proj.bias":  # zero gradient (softmax cancels it)
+            continue
+        assert_close(param.grad, default_params[name].grad)
+
+
+@pytest.mark.parametrize("biases", [False, True])
+def test_fold_value_on_single_edge_receivers(biases):
+    edge_index = torch.tensor([SINGLE_SENDERS, SINGLE_RECEIVERS])
+    kw = {"key_bias": biases, "value_bias": biases}
+    default = make_layer(edge_index, "receiver", seed=79, **kw)
+    folded = make_layer(edge_index, "receiver", seed=79, fold_value=True,
+                        **kw)
+    assert folded.single_edge
+    inputs = make_inputs(12, default.out_dim, num_edges=len(SINGLE_SENDERS))
+    out_default, grads_default = run_training_step(default, inputs)
+    out_folded, grads_folded = run_training_step(folded, inputs)
+    assert_close(out_folded, out_default)
+    for a, b in zip(grads_folded, grads_default):
+        assert_close(a, b)
+    default_params = dict(default.named_parameters())
+    for name, param in folded.named_parameters():
+        if param.requires_grad:  # frozen query / key layers have none
+            assert_close(param.grad, default_params[name].grad)
+
+
+def test_fold_value_has_no_effect_with_aggregate_residual(edge_index):
+    """a_i is part of the output: nothing to fold, the layer is unchanged."""
+    default = make_layer(edge_index, "aggregate", seed=83)
+    flagged = make_layer(edge_index, "aggregate", seed=83, fold_value=True)
+    assert not flagged.fold_value
+    send, rec, edges, _ = make_inputs(13, default.out_dim)
+    assert torch.equal(flagged(send, rec, edges), default(send, rec, edges))

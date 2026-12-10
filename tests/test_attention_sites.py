@@ -245,16 +245,12 @@ def test_each_site_holds_the_intended_layer(graph, selection):
         assert site_layers(decoder, "decoder")["intra"][0].update_edges
 
 
-@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
-def test_all_sites_use_attention_with_the_given_edge_mode(graph, edge_mode):
-    models = build_all(
-        graph, attention_sites=("all",), attention_edge_mode=edge_mode
-    )
+def test_all_sites_use_attention(graph):
+    models = build_all(graph, attention_sites=("all",))
     for submodel, model in models.items():
         for kind, layers in site_layers(model, submodel).items():
             for layer in layers:
                 assert type(layer) is BipartiteEdgeAttention, kind
-                assert layer.edge_mode == edge_mode
                 assert layer.num_heads == HEADS
     # Widths at the two grid sites follow the FlexibleNet rule
     decoder = models["decoder"]
@@ -267,7 +263,6 @@ def test_all_sites_use_attention_with_the_given_edge_mode(graph, edge_mode):
 CONFIGS = [
     {},
     {"attention_sites": ("all",)},
-    {"attention_sites": ("all",), "attention_edge_mode": "bias"},
 ]
 
 
@@ -431,16 +426,15 @@ def leaves(inputs):
     return tensors
 
 
-@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
 @pytest.mark.parametrize("submodel", ["decoder", "prior", "encoder"])
-def test_single_edge_sites_are_exact(single_parent_graph, edge_mode, submodel):
+def test_single_edge_sites_are_exact(single_parent_graph, submodel):
     """
     With all sites on attention, the single-edge sites (decoder down and m2g
     here) take the fast path. Outputs and every gradient must be bitwise
     equal to running all layers through the general attention path, and every
     trainable parameter must still get a gradient (DDP).
     """
-    config = {"attention_sites": ("all",), "attention_edge_mode": edge_mode}
+    config = {"attention_sites": ("all",)}
     if submodel == "decoder":
         model = make_decoder(single_parent_graph, **config)
         fast_layers = [model.m2g_gnn, model.mesh_down_gnns[0]]
@@ -485,15 +479,14 @@ def test_single_edge_sites_are_exact(single_parent_graph, edge_mode, submodel):
 
 
 @pytest.mark.parametrize("backend", ["csr", "padded"])
-@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
 @pytest.mark.parametrize("submodel", ["decoder", "prior", "encoder"])
-def test_backends_compute_the_same_model(graph, backend, edge_mode, submodel):
+def test_backends_compute_the_same_model(graph, backend, submodel):
     """
     --attention_backend only changes the implementation: with all sites on
     attention, outputs and all gradients equal the default backend up to
     rounding, and every parameter still gets a gradient (DDP).
     """
-    config = {"attention_sites": ("all",), "attention_edge_mode": edge_mode}
+    config = {"attention_sites": ("all",)}
 
     def build(**extra):
         if submodel == "decoder":
@@ -532,3 +525,109 @@ def test_backends_compute_the_same_model(graph, backend, edge_mode, submodel):
         torch.testing.assert_close(
             param.grad, default_params[name].grad, **tol
         )
+
+
+@pytest.mark.parametrize("config", CONFIGS)
+def test_shared_decoder_prefix_is_exact(graph, config):
+    """
+    The latent-independent part of the decoder, computed once and passed as
+    prefix, gives bitwise the same prediction as recomputing it, also when
+    several latent samples share one prefix.
+    """
+    decoder = make_decoder(graph, **config)
+    inputs = make_inputs(graph)
+    grid, emb = inputs["grid"], inputs["graph_emb"]
+    latents = [inputs["latent"], torch.randn_like(inputs["latent"])]
+    with torch.no_grad():
+        prefix = decoder.latent_independent(grid, grid, emb)
+        for latent in latents:
+            shared = decoder(grid, grid, latent, inputs["last_state"], emb,
+                             prefix=prefix)
+            separate = decoder(grid, grid, latent, inputs["last_state"], emb)
+            for a, b in zip(shared, separate):
+                assert torch.equal(a, b)
+
+
+def test_assoc_flags_reach_every_attention_layer(graph):
+    models = build_all(
+        graph,
+        attention_sites=("all",),
+        attention_edge_assoc=True,
+        attention_sender_assoc=True,
+    )
+    for model in models.values():
+        layers = [
+            m for m in model.modules() if isinstance(m, BipartiteEdgeAttention)
+        ]
+        assert layers
+        assert all(m.edge_assoc and m.sender_assoc for m in layers)
+
+
+@pytest.mark.parametrize("submodel", ["decoder", "prior", "encoder"])
+def test_assoc_flags_compute_the_same_model(graph, submodel):
+    config = {"attention_sites": ("all",)}
+    flags = {"attention_edge_assoc": True, "attention_sender_assoc": True}
+
+    def build(**extra):
+        if submodel == "decoder":
+            return make_decoder(graph, **config, **extra)
+        return make_encoder(graph, submodel, **config, **extra)
+
+    def step(net):
+        inputs = make_inputs(graph)
+        if submodel == "decoder":
+            out = run_decoder(net, inputs)
+        else:
+            dist = net(inputs["grid"], graph_emb=inputs["graph_emb"])
+            out = (dist.mean, dist.stddev)
+        (out[0].square().mean() + out[1].mean()).backward()
+        return out
+
+    default, assoc = build(), build(**flags)
+    tol = {"rtol": 1e-4, "atol": 1e-6}
+    for a, b in zip(step(default), step(assoc)):
+        torch.testing.assert_close(b, a, **tol)
+    default_params = dict(default.named_parameters())
+    for name, param in assoc.named_parameters():
+        if name.endswith("k_proj.bias"):
+            continue
+        torch.testing.assert_close(param.grad, default_params[name].grad, **tol)
+
+
+@pytest.mark.parametrize("submodel", ["decoder", "prior", "encoder"])
+def test_fold_value_computes_the_same_model(single_parent_graph, submodel):
+    """With all sites on attention, --attention_fold_value (applied where the
+    residual is "receiver", incl. the single-edge m2g site) gives the same
+    outputs and gradients."""
+    graph = single_parent_graph
+    config = {"attention_sites": ("all",)}
+
+    def build(**extra):
+        if submodel == "decoder":
+            return make_decoder(graph, **config, **extra)
+        return make_encoder(graph, submodel, **config, **extra)
+
+    def step(net):
+        inputs = make_inputs(graph)
+        if submodel == "decoder":
+            out = run_decoder(net, inputs)
+        else:
+            dist = net(inputs["grid"], graph_emb=inputs["graph_emb"])
+            out = (dist.mean, dist.stddev)
+        (out[0].square().mean() + out[1].mean()).backward()
+        return out
+
+    default, folded = build(), build(attention_fold_value=True)
+    layers = [m for m in folded.modules()
+              if isinstance(m, BipartiteEdgeAttention)]
+    assert any(m.fold_value for m in layers)
+    assert all(m.fold_value == (m.residual == "receiver") for m in layers)
+    tol = {"rtol": 1e-4, "atol": 1e-6}
+    for a, b in zip(step(default), step(folded)):
+        torch.testing.assert_close(b, a, **tol)
+    default_params = dict(default.named_parameters())
+    for name, param in folded.named_parameters():
+        if name.endswith("k_proj.bias") or not param.requires_grad:
+            continue
+        torch.testing.assert_close(param.grad, default_params[name].grad,
+                                   **tol)

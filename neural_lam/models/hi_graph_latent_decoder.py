@@ -33,9 +33,11 @@ class HiGraphLatentDecoder(BaseGraphLatentDecoder):
         intra_layer_type="interaction",
         attention_heads=None,
         attention_sites=(),
-        attention_edge_mode="key_value",
         attention_backend="scatter",
         attention_compile=False,
+        attention_edge_assoc=False,
+        attention_sender_assoc=False,
+        attention_fold_value=False,
     ):
         super().__init__(
             hidden_dim,
@@ -53,9 +55,11 @@ class HiGraphLatentDecoder(BaseGraphLatentDecoder):
             hidden_layers=hidden_layers,
             attention_sites=attention_sites,
             attention_heads=attention_heads,
-            attention_edge_mode=attention_edge_mode,
             attention_backend=attention_backend,
             attention_compile=attention_compile,
+            attention_edge_assoc=attention_edge_assoc,
+            attention_sender_assoc=attention_sender_assoc,
+            attention_fold_value=attention_fold_value,
         )
 
         # GNN from grid to mesh
@@ -127,19 +131,16 @@ class HiGraphLatentDecoder(BaseGraphLatentDecoder):
             nn.SiLU(), nn.Linear(hidden_dim, hidden_dim_grid)
         )
 
-    def combine_with_latent(
-        self, original_grid_rep, latent_rep, residual_grid_rep, graph_emb
-    ):
+    def mesh_latent_independent(self, original_grid_rep, graph_emb):
         """
-        Combine the grid representation with representation of latent variable.
-        The output should be on the grid again.
+        Mesh processing up to the last up GNN, which is where the latent
+        variable enters: grid to mesh, intra-level processing on levels
+        1 to L-1 and the up GNNs between them. Depends only on the grid input.
 
-        original_grid_rep: (B, num_grid_nodes, d_h)
-        latent_rep: (B, num_mesh_nodes, d_h)
-        residual_grid_rep: (B, num_grid_nodes, d_h)
-
-        Returns:
-        grid_rep: (B, num_grid_nodes, d_h)
+        Returns dict with
+            current: input to the last up GNN (B, num_mesh_nodes[L-1], d_h)
+            mesh_level_reps, m2m_level_reps: representations of levels 1 to
+                L-1 kept for the residual connections of the down pass
         """
         # Map to bottom mesh level
         current_mesh_rep = self.g2m_gnn(
@@ -151,19 +152,22 @@ class HiGraphLatentDecoder(BaseGraphLatentDecoder):
         # Run intra-level processing before propagating up
         mesh_level_reps = []
         m2m_level_reps = []
-        for (
+        num_up = len(self.mesh_up_gnns)
+        for level, (
             up_gnn,
             intra_gnn_seq,
             mesh_up_level_rep,
             m2m_level_rep,
             mesh_level_rep,
-        ) in zip(
-            self.mesh_up_gnns,
-            self.intra_up_gnns[:-1],
-            graph_emb["mesh_up"],
-            graph_emb["m2m"][:-1],
-            # Last propagation up combines with latent representation
-            graph_emb["mesh"][1:-1] + [latent_rep],
+        ) in enumerate(
+            zip(
+                self.mesh_up_gnns,
+                self.intra_up_gnns[:-1],
+                graph_emb["mesh_up"],
+                graph_emb["m2m"][:-1],
+                # Last propagation up combines with latent representation
+                graph_emb["mesh"][1:-1] + [None],
+            )
         ):  # Loop goes L-1 times, from intra-level processing at l=1 to l=L-1
             # Run intra-level processing on level l
             new_mesh_rep, new_m2m_rep = intra_gnn_seq(
@@ -174,10 +178,54 @@ class HiGraphLatentDecoder(BaseGraphLatentDecoder):
             mesh_level_reps.append(new_mesh_rep)  # Will append L-1 times
             m2m_level_reps.append(new_m2m_rep)
 
-            # Apply up GNN, don't need to store these reps.
-            current_mesh_rep = up_gnn(
-                new_mesh_rep, mesh_level_rep, mesh_up_level_rep
-            )  # (B, num_mesh_nodes[l], d_h)
+            if level < num_up - 1:
+                # Apply up GNN, don't need to store these reps.
+                current_mesh_rep = up_gnn(
+                    new_mesh_rep, mesh_level_rep, mesh_up_level_rep
+                )  # (B, num_mesh_nodes[l], d_h)
+            else:
+                # The last up GNN needs the latent: done in combine_with_latent
+                current_mesh_rep = new_mesh_rep
+
+        return {
+            "current": current_mesh_rep,
+            "mesh_level_reps": mesh_level_reps,
+            "m2m_level_reps": m2m_level_reps,
+        }
+
+    def combine_with_latent(
+        self,
+        original_grid_rep,
+        latent_rep,
+        residual_grid_rep,
+        graph_emb,
+        mesh_prefix=None,
+    ):
+        """
+        Combine the grid representation with representation of latent variable.
+        The output should be on the grid again.
+
+        original_grid_rep: (B, num_grid_nodes, d_h)
+        latent_rep: (B, num_mesh_nodes, d_h)
+        residual_grid_rep: (B, num_grid_nodes, d_h)
+        mesh_prefix: output of mesh_latent_independent, if already computed
+
+        Returns:
+        grid_rep: (B, num_grid_nodes, d_h)
+        """
+        if mesh_prefix is None:
+            mesh_prefix = self.mesh_latent_independent(
+                original_grid_rep, graph_emb
+            )
+        current_mesh_rep = mesh_prefix["current"]
+        mesh_level_reps = mesh_prefix["mesh_level_reps"]
+        m2m_level_reps = mesh_prefix["m2m_level_reps"]
+
+        if self.mesh_up_gnns:
+            # Last propagation up combines with latent representation
+            current_mesh_rep = self.mesh_up_gnns[-1](
+                current_mesh_rep, latent_rep, graph_emb["mesh_up"][-1]
+            )  # (B, num_mesh_nodes[L], d_h)
 
         # Run intra-level processing for highest mesh level
         current_mesh_rep, _ = self.intra_up_gnns[-1](
