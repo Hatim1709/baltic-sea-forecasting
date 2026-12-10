@@ -30,6 +30,7 @@ twice.
 
 # Standard library
 from dataclasses import dataclass
+from functools import wraps
 from itertools import count
 from types import MethodType, SimpleNamespace
 from typing import Dict, Optional
@@ -757,7 +758,7 @@ def _wrap_training_step(model):
     model.training_step = MethodType(_training_step_of_whole_grid, model)
 
 
-def validation_step(model, batch, batch_idx=0, group=None):
+def validation_step(model, batch, batch_idx=0, group=None, log=False):
     """Run the model's own ``validation_step`` on the rows of this rank.
 
     For the ``owner_valid`` and ``sharded`` modes. The forecast is rolled out
@@ -773,6 +774,9 @@ def validation_step(model, batch, batch_idx=0, group=None):
     the values of the whole grid on every rank, and the logged values of the
     whole grid are returned as a dict of tensors. Pass the batch with all
     grid rows; the sharded mode slices it here.
+
+    With ``log=True`` the values of the whole grid are passed on to the
+    model's own ``log_dict`` with the arguments of the original call.
 
     Not covered: sampled observation noise, and example plots, which need
     fields of the whole grid (``gather_owned``).
@@ -804,13 +808,18 @@ def validation_step(model, batch, batch_idx=0, group=None):
     if getattr(model, "_graph_parallel_sharded", False):
         batch = shard_batch(model, batch)
     stored = {name: len(values) for name, values in model.val_metrics.items()}
-    logged = {}
+    logged, log_arguments = {}, {}
     had_logger = "log_dict" in model.__dict__
     previous_logger = model.__dict__.get("log_dict")
-    model.log_dict = lambda dictionary, **_: logged.update(dictionary)
+
+    def capture(dictionary, **arguments):
+        logged.update(dictionary)
+        log_arguments.update(arguments)
+
+    model.log_dict = capture
     try:
         with torch.no_grad(), metrics.grid_mask_total(total):
-            model.validation_step(batch, batch_idx)
+            type(model).validation_step(model, batch, batch_idx)
     finally:
         if had_logger:
             model.log_dict = previous_logger
@@ -843,6 +852,8 @@ def validation_step(model, batch, batch_idx=0, group=None):
             result[name] = value
         else:
             model.val_metrics[name][index] = value
+    if log and result:
+        model.log_dict(result, **log_arguments)
     return result
 
 
@@ -859,6 +870,137 @@ def validation_summary(model):
             result[name] = torch.cat(values, dim=0).mean(dim=0)
         values.clear()
     return result
+
+
+def state_names(model):
+    """Names and tensors of the state dict, to be taken before the install.
+
+    ``install_graph_parallel`` wraps each graph layer, which renames its
+    weights in the state dict, and the sharded mode replaces stored buffers
+    by the rows of one rank. Pass the result to ``keep_serial_state_format``
+    after the install.
+    """
+    return dict(model.state_dict(keep_vars=True))
+
+
+def keep_serial_state_format(model, names):
+    """Read and write state dicts in the format of the serial model.
+
+    Afterwards ``model.state_dict()`` has the names of the model before the
+    install, the current values of all parameters, and for every buffer the
+    install replaced its value of the whole graph (a CPU copy taken here).
+    ``model.load_state_dict`` accepts that format: it loads parameters and
+    unreplaced buffers and leaves the replaced buffers, which are constants
+    of the graph and the data, as they are. A saved checkpoint is therefore
+    the same file for one rank and for any partition.
+    """
+    current = {
+        id(tensor): name
+        for name, tensor in model.state_dict(keep_vars=True).items()
+    }
+    renamed, constants = {}, {}
+    for name, tensor in names.items():
+        if id(tensor) in current:
+            renamed[name] = current[id(tensor)]
+        elif isinstance(tensor, nn.Parameter):
+            raise ValueError(f"The install replaced the parameter {name}")
+        else:
+            constants[name] = tensor.detach().cpu().clone()
+    module_class = type(model)
+
+    def state_dict(self, *args, **kwargs):
+        installed = module_class.state_dict(self, *args, **kwargs)
+        return type(installed)(
+            (
+                name,
+                (
+                    installed[renamed[name]]
+                    if name in renamed
+                    else constants[name]
+                ),
+            )
+            for name in names
+        )
+
+    def load_state_dict(self, state_dict, strict=True, **kwargs):
+        unexpected = [name for name in state_dict if name not in names]
+        missing = [name for name in renamed if name not in state_dict]
+        if strict and (unexpected or missing):
+            raise RuntimeError(
+                "State dict is not in the serial format: missing "
+                f"{missing[:5]}, unexpected {unexpected[:5]}"
+            )
+        for name, value in state_dict.items():
+            if name in constants and value.shape != constants[name].shape:
+                raise RuntimeError(
+                    f"{name} has shape {tuple(value.shape)}, the graph of "
+                    f"this run {tuple(constants[name].shape)}"
+                )
+        translated = {
+            renamed[name]: value
+            for name, value in state_dict.items()
+            if name in renamed
+        }
+        module_class.load_state_dict(self, translated, strict=False, **kwargs)
+        return nn.modules.module._IncompatibleKeys(missing, unexpected)
+
+    model.state_dict = MethodType(state_dict, model)
+    model.load_state_dict = MethodType(load_state_dict, model)
+
+
+def wrap_steps_for_training(model, layout):
+    """Let a training loop call the model's steps as it calls a serial model.
+
+    For a model installed in the ``owner_valid`` or ``sharded`` mode with
+    ``group=layout.group``. Afterwards
+
+    * ``model.training_step(batch)`` takes the batch of the whole grid,
+      returns this rank's part of the objective and logs every value times
+      the number of ranks per instance: the mean over all ranks of the
+      launch, which ``sync_dist=True`` forms, is then the mean over the
+      instances of the values of the whole grid;
+    * ``model.validation_step(batch, batch_idx)`` is ``validation_step`` of
+      this module with ``log=True``; the mean over all ranks of the values
+      it logs is again the mean over instances.
+
+    Every value the training step logs must be a sum of per-rank parts, as
+    the objective and its terms are.
+    """
+    if getattr(model, "loss_mask_total", None) is None:
+        raise ValueError("Install the owner_valid or sharded mode first")
+    inner_training_step = model.training_step
+    module_class = type(model)
+    ranks = layout.ranks_per_instance
+
+    @wraps(module_class.training_step)
+    def training_step(self, batch, *args, **kwargs):
+        if getattr(self, "_graph_parallel_sharded", False):
+            batch = shard_batch(self, batch)
+        had_logger = "log_dict" in self.__dict__
+        previous_logger = self.__dict__.get("log_dict")
+
+        def log_scaled(dictionary, **arguments):
+            scaled = {
+                name: torch.as_tensor(value).detach() * ranks
+                for name, value in dictionary.items()
+            }
+            module_class.log_dict(self, scaled, **arguments)
+
+        self.log_dict = log_scaled
+        try:
+            return inner_training_step(batch, *args, **kwargs)
+        finally:
+            if had_logger:
+                self.log_dict = previous_logger
+            else:
+                del self.log_dict
+
+    @wraps(module_class.validation_step)
+    def validation_step_of_instance(self, batch, batch_idx=0):
+        return validation_step(self, batch, batch_idx, layout.group, log=True)
+
+    model.training_step = MethodType(training_step, model)
+    model.validation_step = MethodType(validation_step_of_instance, model)
 
 
 def _levels(value):

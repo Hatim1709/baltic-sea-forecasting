@@ -1115,6 +1115,7 @@ class WeatherDataModule(pl.LightningDataModule):
         statistics_datastore_atmosphere: BaseDatastore = None,
         train_distr_crps=False,
         seed=0,
+        ranks_per_instance=0,
     ):
         super().__init__()
         self._datastore = datastore
@@ -1144,6 +1145,9 @@ class WeatherDataModule(pl.LightningDataModule):
         self.val_dataset = None
         self.test_dataset = None
         self.train_distr_crps = train_distr_crps
+        # Graph-parallel instances (--graph_parallel_gpus): the ranks of an
+        # instance must load the same sample, other instances another one
+        self.ranks_per_instance = ranks_per_instance
         # Seed of the paired (train_distr_crps) training sampler shuffle
         self.seed = seed
         if num_workers > 0:
@@ -1233,6 +1237,13 @@ class WeatherDataModule(pl.LightningDataModule):
         Determine sampler to use (samples indices from dataset for each rank)
         based on if train_distr_crps is set or not.
         """
+        if self.ranks_per_instance:
+            return PairedDistributedSampler(
+                dataset,
+                pair_size=self.ranks_per_instance,
+                shuffle=shuffle,
+                seed=self.seed,
+            )
         if self.train_distr_crps:
             return PairedDistributedSampler(
                 dataset, shuffle=shuffle, seed=self.seed
@@ -1248,6 +1259,9 @@ class WeatherDataModule(pl.LightningDataModule):
         partitioning across ranks as Lightning does (DistributedSampler
         without shuffling).
         """
+        if self.ranks_per_instance:
+            # One sample per instance, the same on all its ranks
+            return self._make_sampler(dataset, shuffle=False)
         if (
             self.train_distr_crps
             and torch.distributed.is_available()
@@ -1258,14 +1272,15 @@ class WeatherDataModule(pl.LightningDataModule):
 
     def train_dataloader(self):
         """Load train dataset."""
+        sampler = self._make_sampler(self.train_dataset, shuffle=True)
         return torch.utils.data.DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
-            shuffle=None if self.train_distr_crps else True,
+            shuffle=None if sampler is not None else True,
             multiprocessing_context=self.multiprocessing_context,
             persistent_workers=True,
-            sampler=self._make_sampler(self.train_dataset, shuffle=True),
+            sampler=sampler,
         )
 
     def val_dataloader(self):
