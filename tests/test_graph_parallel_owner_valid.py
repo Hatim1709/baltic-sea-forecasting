@@ -385,6 +385,74 @@ def _check_graph_efm(gp, device, checkpoint, mode):
         original._compare_optimizer_state(actual_optimizer, expected_optimizer)
 
 
+def _check_overlapped_sum(gp, device, mode, checkpoint):
+    """The all-reduce started during backward gives the serial gradients."""
+    torch.manual_seed(815)
+    parallel, owners = original._graph_efm_fixture(device)
+    parts = dist.get_world_size()
+    if parts != 2:
+        owners = {
+            name: torch.arange(value.numel()) % parts
+            for name, value in owners.items()
+        }
+    if checkpoint:
+        parallel.grad_checkpointing = True
+        parallel.unroll_ckpt_func = MethodType(
+            _real_checkpoint_method(), parallel
+        )
+    reference = copy.deepcopy(parallel)
+    gp.install_graph_parallel(parallel, owners, mode=mode)
+    reducer = gp.OverlappedGradientSum(parallel, bucket_bytes=4096)
+    expected_optimizer = torch.optim.AdamW(reference.parameters(), lr=0.0007)
+    actual_optimizer = torch.optim.AdamW(parallel.parameters(), lr=0.0007)
+    empty = torch.empty((2, 2, 0, 1), dtype=torch.float64, device=device)
+    for step in range(3):
+        torch.manual_seed(1301 + step)
+        inputs = [
+            torch.randn((2, 2, 6, 2), dtype=torch.float64, device=device),
+            torch.randn((2, 2, 6, 2), dtype=torch.float64, device=device),
+            torch.randn((2, 2, 6, 1), dtype=torch.float64, device=device),
+        ]
+        expected_optimizer.zero_grad(set_to_none=True)
+        actual_optimizer.zero_grad(set_to_none=True)
+        torch.manual_seed(1401 + step)
+        reference.training_step((*inputs, empty, empty, None)).backward()
+        torch.manual_seed(1401 + step)
+        batch = (*inputs, empty, empty, None)
+        if mode == "sharded":
+            batch = gp.shard_batch(parallel, batch)
+        loss = parallel.training_step(batch)
+        reducer.begin()
+        loss.backward()
+        launched = reducer.launched_in_backward
+        reducer.finish()
+        if step and not launched:
+            raise AssertionError(
+                "No bucket was sent during backward "
+                f"({len(reducer.buckets)} buckets)"
+            )
+        original._compare_parameters(
+            parallel, reference, "Overlapped sum", gradients=True
+        )
+        expected_optimizer.step()
+        actual_optimizer.step()
+        original._compare_parameters(parallel, reference, "Overlapped sum")
+        original._compare_optimizer_state(actual_optimizer, expected_optimizer)
+    # A second backward into the same gradients must be rejected
+    loss = parallel.training_step(batch)
+    reducer.begin()
+    loss.backward(retain_graph=True)
+    try:
+        loss.backward()
+    except RuntimeError as error:
+        if "more than once" not in str(error):
+            raise
+    else:
+        raise AssertionError("Repeated accumulation must be rejected")
+    reducer.finish()
+    reducer.close()
+
+
 def _check_guards(gp, device):
     """Unsupported objectives and double installation are rejected."""
     model, owners = original._graph_efm_fixture(device)
@@ -438,6 +506,8 @@ def _worker(rank, parts, rendezvous, backend):
         for mode in ("owner_valid", "sharded"):
             _check_graph_efm(gp, device, checkpoint=False, mode=mode)
             _check_graph_efm(gp, device, checkpoint=True, mode=mode)
+            _check_overlapped_sum(gp, device, mode, checkpoint=False)
+            _check_overlapped_sum(gp, device, mode, checkpoint=True)
     finally:
         dist.destroy_process_group()
 
