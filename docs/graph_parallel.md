@@ -387,8 +387,55 @@ data-parallel training.
 2x2, 3x2 and 2x3 against one serial model that processes the `G` batches one
 after the other: mean objective, gradients, two AdamW updates, validation
 values and consumed random numbers, in both modes with and without
-checkpointing. Run on CPU/Gloo in float64; not yet run on GPUs. The training
-entry point does not use instances yet.
+checkpointing. Run on CPU/Gloo in float64.
+
+### Training with `train_model`
+
+```bash
+python -m neural_lam.train_model ... --model graph_efm     --graph_parallel_gpus 2 --graph_parallel_plan plans/n2
+```
+
+`--graph_parallel_gpus x` trains every batch on one instance of `x` GPUs.
+The number of GPUs of the launch is chosen as before; it must be a multiple
+of `x`, and the launch then holds that many instances, each with its own
+batch. `--graph_parallel_plan` names the owner plan with `x` parts
+(`n1` for `x = 1`), `--graph_parallel_mode` the runtime mode (default
+`sharded`). Epochs, schedulers, phases, logging, validation and checkpoint
+callbacks are those of `train_model`.
+
+What changes underneath (`neural_lam/graph_parallel_training.py`):
+
+- `InstanceStrategy` is the `ddp` launch without `DistributedDataParallel`.
+  The `GraphParallelInstances` callback installs the runtime when fitting
+  starts (after a checkpoint was loaded) and calls
+  `reduce_instance_gradients` after every backward pass, before gradient
+  clipping.
+- The ranks of an instance load the same sample (the paired sampler with
+  pair size `x`, for training and validation) and are seeded alike at every
+  epoch start.
+- Logged training values are scaled by `x`, so that the mean over all
+  ranks, which `sync_dist=True` forms, is the mean over instances.
+  Validation values are reduced within the instance first.
+- Saved checkpoints have the format of the serial model
+  (`keep_serial_state_format`): the install renames layer weights and the
+  sharded mode stores one rank's rows of some buffers, which a checkpoint
+  must not contain. A run can change `x`, or continue with the ordinary
+  serial command, at any saved epoch.
+
+Not supported: `--eval`, example plots (`--n_example_pred 0` is required),
+`--train_distr_crps`, dropout, `accumulate_grad_batches` other than 1. Every
+rank of an instance loads the whole sample from disk.
+
+Checked with the real model and data in job 102111 (piora6, four V100, 1
+degree graph, default small widths, FP32, 12 updates in 2 epochs with
+validation): the saved weights of 1, 2 and 4 GPUs per instance agree to a
+relative L2 difference of 1.2e-8, those of two instances of 1 and of 2 GPUs
+to 1.0e-8 (control with other batches: 3.3e-3); the best validation loss
+agrees to 7 digits. A 2-GPU checkpoint continued in the ordinary serial
+command, a 1-GPU checkpoint on 4 GPUs and a 4-GPU checkpoint on 1 GPU (the
+last two agree to 1.9e-8). One run with BF16, two forecast steps and the
+CRPS term on 2 x 2 GPUs completed. Not checked: the multi-phase schedulers,
+more than one node, the 0.25 degree data, a full training run.
 
 ## Results and subsequent experiments
 
