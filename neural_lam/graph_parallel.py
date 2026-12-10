@@ -697,7 +697,9 @@ class OverlappedGradientSum:
         order = first + [i for i in range(count) if i not in seen]
         # Last entry: rank 0's number of repeated accumulations
         order = torch.tensor(
-            order + [len(self._fired) - len(first)], dtype=torch.int64
+            order + [len(self._fired) - len(first)],
+            dtype=torch.int64,
+            device=self.parameters[0].device,
         )
         if dist.get_rank() != 0:
             order = torch.zeros_like(order)
