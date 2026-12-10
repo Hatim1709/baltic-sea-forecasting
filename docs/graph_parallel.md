@@ -22,9 +22,10 @@ must be measured; a successful run alone is not a speedup or capacity claim.
 The initial runner accepts one training forecast step, float32, AdamW,
 checkpointing disabled and CRPS disabled. It supports the common global
 configuration where the input and output grid have the same node namespace.
-Separate atmospheric/boundary input grids, checkpoint restoration, validation,
+Separate atmospheric/boundary input grids, checkpoint restoration,
 plotting and other precision/optimizer modes are rejected or outside this
-entry point. Existing `neural_lam.train_model` behavior is unchanged.
+entry point. Validation is available in the owner-valid and sharded modes
+(`--gp-val-batches`). Existing `neural_lam.train_model` behavior is unchanged.
 
 ## Prepare owners for the same graph used by the model
 
@@ -245,9 +246,10 @@ for batch in loader:                      # same batch on every rank
 
 Limits of both modes:
 
-- Only the ELBO training objective is covered. CRPS is rejected. Metrics
-  that divide by the mask sum, validation and plotting need globally valid
-  tensors: gather them explicitly with `gather_owned`.
+- Only the ELBO training objective is covered. CRPS is rejected.
+- Validation runs through `validation_step` (next section). Plots and saved
+  forecasts need fields of the whole grid: gather them explicitly with
+  `gather_owned`.
 - The loss on one rank is a partial sum. Use `sum_over_ranks` for logging.
 - Rows a rank does not own hold finite but meaningless values. Any new
   operation that mixes rows outside a wrapped layer breaks property 2 and
@@ -304,6 +306,47 @@ collectives.
 ```bash
 python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
 NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3   python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
+```
+
+### Validation in both modes
+
+`validation_step(model, batch, batch_idx)` runs the model's own
+`validation_step` on the rows of each rank and returns the logged values of
+the whole grid. Two things differ from training:
+
+1. **The forecast samples the latent from the prior** (`predict_step`), in
+   the deterministic forecast and in every ensemble member. GraphEFM draws
+   all latent samples through `sample_latent`, which in sharded mode draws
+   the noise of all latent nodes from the RNG state shared by the ranks and
+   keeps the rows of the rank. All ranks must enter with the same RNG state.
+2. **Every validation quantity is a mean over the grid**,
+   `sum_i m_i v_i / sum_i m_i` per variable with the loss mask `m`, followed
+   by operations that are linear in it (sum over variables, mean over batch
+   and forecast steps). A rank sums over its own rows and divides by the
+   mask sum of the whole grid (`metrics.grid_mask_total`, buffer
+   `loss_mask_total`). The values of the ranks then add up to the serial
+   value; one all-reduce per validation batch forms the sum.
+
+Afterwards the new entries of `model.val_metrics` hold the values of the
+whole grid on every rank; `validation_summary(model)` averages them over
+the batches. Quantities that are not linear in the grid mean (RMSE,
+spread/skill ratio) are computed from these, as in the serial model. The
+same holds for inference: it uses the same forecast and the same means, and
+additionally needs the predicted fields, which `gather_owned` assembles.
+
+Not covered: sampled observation noise and example plots (both rejected),
+and the CRPS objective.
+
+The runner evaluates `--gp-val-batches N` validation batches before
+training and compares every logged value and metric with the serial
+validation step. The gate `tests/test_graph_parallel_validation.py` does the
+same in float64 for one to four ranks, with a loss mask of unequal weights,
+and additionally checks the RNG state after the step, one all-reduce per
+step, and that per-rank means without the mask sum of the whole grid fail
+the comparison.
+
+```bash
+python -m pytest --noconftest tests/test_graph_parallel_validation.py -q
 ```
 
 ## Results and subsequent experiments

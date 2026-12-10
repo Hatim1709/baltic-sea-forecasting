@@ -20,7 +20,9 @@ Three modes exist (``mode`` of ``install_graph_parallel``):
     the model has ``owned`` instead of ``global`` rows and all work between
     layers is divided as well.
 
-In the last two modes the halo exchange is the only activation traffic. In
+In the last two modes the halo exchange is the only activation traffic, and
+``validation_step`` evaluates the model's validation metrics with one
+all-reduce per batch. In
 all modes call ``sum_parameter_gradients`` exactly once after backward.
 Do not also wrap this model in DistributedDataParallel, which would reduce
 twice.
@@ -29,6 +31,7 @@ twice.
 # Standard library
 from dataclasses import dataclass
 from itertools import count
+from types import SimpleNamespace
 from typing import Dict
 
 # Third-party
@@ -628,9 +631,10 @@ def mask_owned_reductions(model, owners, group=None):
     rank compute the partial objective ``L_r`` with ``sum_r L_r = L``.
     Call ``backward`` on ``L_r`` itself, not on ``L_r / world_size``.
 
-    Only the training objective is covered. Metrics that divide by the mask
-    sum, CRPS and ensemble paths are not, and are rejected or left to the
-    caller to gather with ``gather_owned``.
+    Only the training objective is covered by the masks alone. Metrics that
+    average over the grid divide by the mask sum; ``validation_step`` runs
+    them with the mask sum of the whole grid (``loss_mask_total``). The CRPS
+    objective is rejected.
     """
     if getattr(model, "crps_weight", 0.0):
         raise NotImplementedError(
@@ -649,6 +653,9 @@ def mask_owned_reductions(model, owners, group=None):
     model.register_buffer(
         "full_loss_mask", loss_mask.detach().clone(), persistent=False
     )
+    model.register_buffer(
+        "loss_mask_total", loss_mask.detach().sum(dim=0), persistent=False
+    )
     model.loss_mask = loss_mask * grid.to(loss_mask).unsqueeze(-1)
     model.register_buffer(
         "kl_node_mask",
@@ -656,6 +663,110 @@ def mask_owned_reductions(model, owners, group=None):
         persistent=False,
     )
     model._graph_parallel_owned_masks = True
+
+
+def validation_step(model, batch, batch_idx=0, group=None):
+    """Run the model's own ``validation_step`` on the rows of this rank.
+
+    For the ``owner_valid`` and ``sharded`` modes. The forecast is rolled out
+    by the unchanged model code; latent samples agree with the serial model
+    on owned rows as long as all ranks enter with the same RNG state. Every
+    quantity the step logs or stores is a mean over the grid, that is
+    ``sum_rows(mask * value) / sum_rows(mask)``, followed by operations that
+    are linear in it. Here each rank sums over its own rows and divides by
+    the mask sum of the whole grid, so the values of the ranks add up to the
+    serial value. One all-reduce per call forms that sum.
+
+    Afterwards the entries this call appended to ``model.val_metrics`` hold
+    the values of the whole grid on every rank, and the logged values of the
+    whole grid are returned as a dict of tensors. Pass the batch with all
+    grid rows; the sharded mode slices it here.
+
+    Not covered: sampled observation noise, and example plots, which need
+    fields of the whole grid (``gather_owned``).
+    """
+    # Local
+    from . import metrics  # pylint: disable=import-outside-toplevel
+
+    total = getattr(model, "loss_mask_total", None)
+    if total is None:
+        raise ValueError("Install the owner_valid or sharded mode first")
+    if model.training:
+        raise ValueError("Switch the model to eval() before validation")
+    if getattr(model, "sample_obs_noise", False):
+        raise NotImplementedError(
+            "Graph-parallel validation does not support sample_obs_noise"
+        )
+    if getattr(model, "n_example_pred", 0):
+        raise NotImplementedError(
+            "Example plots need fields of the whole grid; set n_example_pred=0"
+        )
+    rank, _ = _group_info(group)
+    try:
+        model.trainer
+    except (AttributeError, RuntimeError):
+        # validation_step asks its trainer which rank may plot
+        model.trainer = SimpleNamespace(
+            is_global_zero=rank == 0, sanity_checking=False, current_epoch=0
+        )
+    if getattr(model, "_graph_parallel_sharded", False):
+        batch = shard_batch(model, batch)
+    stored = {name: len(values) for name, values in model.val_metrics.items()}
+    logged = {}
+    had_logger = "log_dict" in model.__dict__
+    previous_logger = model.__dict__.get("log_dict")
+    model.log_dict = lambda dictionary, **_: logged.update(dictionary)
+    try:
+        with torch.no_grad(), metrics.grid_mask_total(total):
+            model.validation_step(batch, batch_idx)
+    finally:
+        if had_logger:
+            model.log_dict = previous_logger
+        else:
+            del model.log_dict
+    # This rank's parts of all logged and stored values in one buffer
+    slots = [("log", name, None) for name in sorted(logged)] + [
+        ("metric", name, index)
+        for name in sorted(model.val_metrics)
+        for index in range(stored[name], len(model.val_metrics[name]))
+    ]
+    parts = [
+        torch.as_tensor(
+            logged[name] if kind == "log" else model.val_metrics[name][index],
+            device=total.device,
+        ).detach()
+        for kind, name, index in slots
+    ]
+    if not parts:
+        return {}
+    flat = torch.cat([part.reshape(-1).to(torch.float64) for part in parts])
+    dist.all_reduce(flat, op=dist.ReduceOp.SUM, group=group)
+    result = {}
+    offset = 0
+    for (kind, name, index), part in zip(slots, parts):
+        value = flat[offset : offset + part.numel()]
+        value = value.reshape(part.shape).to(part.dtype)
+        offset += part.numel()
+        if kind == "log":
+            result[name] = value
+        else:
+            model.val_metrics[name][index] = value
+    return result
+
+
+def validation_summary(model):
+    """Mean of the stored validation metrics over all entries; empties them.
+
+    Call after ``validation_step`` has run on every validation batch. Returns
+    ``{name: (pred_steps, d_state)}``, identical on every rank and without
+    the square root and rescaling ``aggregate_and_plot_metrics`` applies.
+    """
+    result = {}
+    for name, values in model.val_metrics.items():
+        if values:
+            result[name] = torch.cat(values, dim=0).mean(dim=0)
+        values.clear()
+    return result
 
 
 def _levels(value):
@@ -845,6 +956,13 @@ def shard_model_state(model, owners, relations=None, group=None):
         )
 
     grid_total = counts["grid"]
+    if isinstance(model._buffers.get("loss_mask"), torch.Tensor):
+        # Mask sum of the whole grid, for grid means (validation_step)
+        model.register_buffer(
+            "loss_mask_total",
+            model.loss_mask.detach().sum(dim=0),
+            persistent=False,
+        )
     for name in ("grid_static_features", "loss_mask", "interior_mask_bool"):
         take(model, name, rows["grid"], grid_total)
     for level in range(level_count):
@@ -852,7 +970,10 @@ def shard_model_state(model, owners, relations=None, group=None):
         take(model.mesh_static_features, f"b{level}", rows[key], counts[key])
         edges = _levels(model.m2m_edge_index)[level]
         take(
-            model.m2m_features, f"b{level}", edge_rows(edges, key), edges.shape[1]
+            model.m2m_features,
+            f"b{level}",
+            edge_rows(edges, key),
+            edges.shape[1],
         )
     take(
         model,

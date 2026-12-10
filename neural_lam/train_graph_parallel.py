@@ -19,7 +19,7 @@ import time
 from datetime import timedelta
 from itertools import chain
 from pathlib import Path
-from types import MethodType
+from types import MethodType, SimpleNamespace
 
 # Third-party
 import numpy as np
@@ -35,6 +35,8 @@ from .graph_parallel import (
     shard_batch,
     sum_over_ranks,
     sum_parameter_gradients,
+    validation_step,
+    validation_summary,
 )
 from .models.graph_efm import GraphEFM
 from .partition_owners import graph_fingerprint, load_owners
@@ -97,6 +99,14 @@ def parse_args(argv=None):
         "assembly, owned rows are valid; sharded: ranks store owned rows only",
     )
     parser.add_argument(
+        "--gp-val-batches",
+        type=int,
+        default=0,
+        help="Validation batches to evaluate before training (owner_valid "
+        "and sharded modes); compared against the serial validation step "
+        "unless the first-step check is skipped",
+    )
+    parser.add_argument(
         "--gp-skip-first-step-check",
         action="store_true",
         help="Skip serial equivalence only after a small run "
@@ -116,6 +126,13 @@ def parse_args(argv=None):
         parser.error("num_workers must be nonnegative; cpu threads positive")
     if args.gp_timeout_seconds < 1:
         parser.error("gp-timeout-seconds must be positive")
+    if args.gp_val_batches < 0 or (
+        args.gp_val_batches and args.gp_mode == "assembled"
+    ):
+        parser.error(
+            "gp-val-batches must be nonnegative and needs the owner_valid "
+            "or sharded mode"
+        )
     if args.limit_train_batches is not None and args.limit_train_batches <= 0:
         parser.error("limit_train_batches must be positive when supplied")
     if args.grad_checkpointing or args.ar_steps_train != 1:
@@ -285,6 +302,131 @@ def _reference_step(model, batch):
     del loss, optimizer, reference
     gc.collect()
     return result
+
+
+def _validation_batches(loader, count, device):
+    """The first ``count`` validation batches, in dataset order."""
+    dataset = getattr(loader, "validation_dataset", None)
+    if dataset is None or len(dataset) == 0:
+        raise RuntimeError("The configured validation dataset is empty")
+    batches = []
+    for cpu_batch in torch.utils.data.DataLoader(
+        dataset, batch_size=loader.batch_size, shuffle=False, num_workers=0
+    ):
+        _same_on_all_ranks(
+            _digest(cpu_batch), f"validation batch {len(batches)}"
+        )
+        batches.append(_move_batch(cpu_batch, device))
+        if len(batches) == count:
+            break
+    return batches
+
+
+def _reference_validation(model, batches):
+    """The model's own validation step on a disposable serial copy."""
+    memo = {
+        id(value): value
+        for name, value in model.__dict__.items()
+        if "datastore" in name and value is not None
+    }
+    reference = copy.deepcopy(model, memo).eval()
+    reference.trainer = SimpleNamespace(
+        is_global_zero=True, sanity_checking=False, current_epoch=0
+    )
+    logged = []
+    for index, batch in enumerate(batches):
+        values = {}
+        reference.log_dict = lambda dictionary, _values=values, **_: (
+            _values.update(dictionary)
+        )
+        with torch.no_grad():
+            reference.validation_step(batch, index)
+        logged.append({k: v.detach().cpu() for k, v in values.items()})
+    result = {
+        "logged": logged,
+        "metrics": {
+            name: torch.cat(values, dim=0).mean(dim=0).cpu()
+            for name, values in reference.val_metrics.items()
+            if values
+        },
+    }
+    del reference
+    gc.collect()
+    return result
+
+
+def _run_validation(model, batches, reference, args, device):
+    """Graph-parallel validation; compared with the serial copy if given."""
+    model.eval()
+    logged = []
+    times = []
+    for index, batch in enumerate(batches):
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        dist.barrier()
+        start = time.perf_counter()
+        values = validation_step(model, batch, index)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        times.append(1000 * (time.perf_counter() - start))
+        logged.append({k: v.detach().cpu() for k, v in values.items()})
+    summary = {k: v.cpu() for k, v in validation_summary(model).items()}
+    model.train()
+    report = {
+        "batches": len(batches),
+        "step_ms_per_rank": _gather(times),
+        "logged": [{k: float(v) for k, v in row.items()} for row in logged],
+        "metric_shapes": {k: list(v.shape) for k, v in summary.items()},
+        "verified": reference is not None,
+    }
+    if reference is None:
+        return report
+    errors = {}
+    failure = None
+
+    def close(label, actual, expected):
+        scale = float(expected.abs().max()) if expected.numel() else 0.0
+        errors[label] = (
+            float((actual - expected).abs().max()) / scale if scale else 0.0
+        )
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=args.gp_rtol,
+            atol=args.gp_atol,
+            msg=lambda message: f"{label}\n{message}",
+        )
+
+    try:
+        if len(logged) != len(reference["logged"]) or set(summary) != set(
+            reference["metrics"]
+        ):
+            raise AssertionError("different validation batches or metrics")
+        for index, (actual, expected) in enumerate(
+            zip(logged, reference["logged"])
+        ):
+            if set(actual) != set(expected):
+                raise AssertionError("different logged validation values")
+            for name in sorted(expected):
+                close(f"batch {index} {name}", actual[name], expected[name])
+        for name in sorted(summary):
+            close(f"metric {name}", summary[name], reference["metrics"][name])
+    except (AssertionError, RuntimeError) as exc:
+        failure = str(exc)
+    failures = _gather(failure)
+    if any(failures):
+        raise RuntimeError("Validation equivalence failed: " + repr(failures))
+    report.update(
+        passed=True,
+        rtol=args.gp_rtol,
+        atol=args.gp_atol,
+        compared_values=len(errors),
+        max_error_relative_to_largest_entry=max(errors.values(), default=0.0),
+        reference_logged=[
+            {k: float(v) for k, v in row.items()} for row in reference["logged"]
+        ],
+    )
+    return report
 
 
 def _compare_gradient(actual, expected, rtol, atol, label="gradient"):
@@ -487,6 +629,9 @@ def _build_data_and_model(args):
         statistics_datastore_atmosphere=stats_atmosphere,
     )
     model.log_dict = MethodType(_capture_log_dict, model)
+    # For --gp-val-batches; kept on the loader so that callers of this
+    # function keep receiving three values.
+    loader.validation_dataset = module.val_dataset
     return model, loader, Path(datastore.root_path) / "graphs" / args.graph
 
 
@@ -598,7 +743,34 @@ def _run(args, device):
         _set_rng_state(initial_rng, device)
         if device.type == "cuda":
             torch.cuda.empty_cache()
+    validation = validation_batches = validation_reference = None
+    if args.gp_val_batches:
+        validation_batches = _validation_batches(
+            loader, args.gp_val_batches, device
+        )
+        # Serial and graph-parallel validation start from this state, and
+        # training afterwards starts from it as if no validation had run.
+        validation_rng = _sync_rng(device)
+        if not args.gp_skip_first_step_check:
+            validation_reference = _reference_validation(
+                model, validation_batches
+            )
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
     installed = install_graph_parallel(model, owners, mode=args.gp_mode)
+    if validation_batches:
+        _set_rng_state(validation_rng, device)
+        validation = _run_validation(
+            model, validation_batches, validation_reference, args, device
+        )
+        _set_rng_state(validation_rng, device)
+        del validation_batches, validation_reference
+        if rank == 0:
+            print(
+                "Validation: "
+                + json.dumps({k: v for k, v in validation.items()}),
+                flush=True,
+            )
     partial_loss = args.gp_mode != "assembled"
     if {id(p) for _, p in named_parameters} != {
         id(p) for p in model.parameters()
@@ -688,9 +860,11 @@ def _run(args, device):
                 if predictions is not None:
                     predictions = [
                         tuple(
-                            gather_owned(x.to(device), owners["grid"]).cpu()
-                            if isinstance(x, torch.Tensor) and x.ndim >= 2
-                            else x
+                            (
+                                gather_owned(x.to(device), owners["grid"]).cpu()
+                                if isinstance(x, torch.Tensor) and x.ndim >= 2
+                                else x
+                            )
                             for x in item
                         )
                         for item in predictions
@@ -782,6 +956,7 @@ def _run(args, device):
         "arguments": vars(args),
         "installed": installed,
         "verification": verification,
+        "validation": validation,
         "steps": records,
         "limitations": (
             (

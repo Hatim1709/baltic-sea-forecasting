@@ -399,6 +399,30 @@ class GraphEFM(ARProbModel):
             return self.mesh_static_features[-1].shape[0]
         return self.mesh_static_features.shape[0]
 
+    def sample_latent(self, latent_dist):
+        """
+        Reparametrized sample of the latent variable.
+
+        latent_dist: Gaussian, (B, num_mesh_nodes, d_latent)
+
+        Return:
+        latent_samples: (B, num_mesh_nodes, d_latent)
+        """
+        noise_rows = getattr(self, "latent_noise_rows", None)
+        if noise_rows is None:
+            return latent_dist.rsample()
+        # Sharded graph parallelism (neural_lam.graph_parallel): this rank
+        # holds a subset of the latent nodes. Draw the noise of all nodes
+        # exactly as rsample would, from the RNG state shared by all ranks,
+        # and keep the rows of this rank.
+        loc = latent_dist.loc
+        noise = torch.distributions.utils._standard_normal(
+            (*loc.shape[:-2], self.latent_noise_count, loc.shape[-1]),
+            dtype=loc.dtype,
+            device=loc.device,
+        ).index_select(-2, noise_rows)
+        return loc + noise * latent_dist.scale
+
     def sample_next_state(self, pred_mean, pred_std):
         """
         Sample state at next time step given Gaussian distribution.
@@ -733,21 +757,7 @@ class GraphEFM(ARProbModel):
         pred_std: (B, num_grid_nodes, d_state) or (d_state,)
         """
         # Sample from variational distribution
-        noise_rows = getattr(self, "latent_noise_rows", None)
-        if noise_rows is None:
-            latent_samples = latent_dist.rsample()
-        else:
-            # Sharded graph parallelism (neural_lam.graph_parallel): this
-            # rank holds a subset of the latent nodes. Draw the noise of all
-            # nodes exactly as rsample would, from the RNG state shared by
-            # all ranks, and keep the rows of this rank.
-            loc = latent_dist.loc
-            noise = torch.distributions.utils._standard_normal(
-                (*loc.shape[:-2], self.latent_noise_count, loc.shape[-1]),
-                dtype=loc.dtype,
-                device=loc.device,
-            ).index_select(-2, noise_rows)
-            latent_samples = loc + noise * latent_dist.scale
+        latent_samples = self.sample_latent(latent_dist)
         # (B, num_mesh_nodes, d_latent)
 
         # Compute reconstruction (decoder)
@@ -955,7 +965,7 @@ class GraphEFM(ARProbModel):
         )  # (B, num_mesh_nodes, d_latent)
 
         # Sample from prior
-        latent_samples = prior_dist.rsample()
+        latent_samples = self.sample_latent(prior_dist)
         # (B, num_mesh_nodes, d_latent)
 
         # Compute reconstruction (decoder)
@@ -1099,7 +1109,7 @@ class GraphEFM(ARProbModel):
             )  # Gaussian, (B, num_mesh_nodes, d_latent)
 
             # Sample from var. dist.
-            latent_samples = var_dist.rsample()
+            latent_samples = self.sample_latent(var_dist)
             # (B, num_mesh_nodes, d_latent)
 
             # Compute reconstruction (decoder)
