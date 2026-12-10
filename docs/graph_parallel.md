@@ -267,28 +267,13 @@ flag collective, then one collective per 64 MiB) in both modes;
 `bucket_bytes=0` selects the earlier per-tensor reduction. Afterwards each
 `parameter.grad` is a view into its reduced bucket.
 
-`OverlappedGradientSum` gives the same sums but starts each bucket's
-all-reduce during backward, as soon as the gradients of that bucket are
-final (a hook after the accumulation of each parameter gradient). The
-transport of the parameter gradients is bound by the link between the GPUs
-and does not shrink with the partition, so it is worth hiding behind
-backward:
-
-```python
-reducer = OverlappedGradientSum(model)    # once, after installation
-...
-    reducer.begin()
-    loss.backward()
-    reducer.finish()                      # instead of sum_parameter_gradients
-```
-
-The first update fixes the bucket order from rank 0's backward and is
-reduced synchronously. Buckets are sent in that one order on every rank and
-on a process group of their own, so their position relative to the halo
-exchanges does not matter. Each parameter must be accumulated exactly once
-between `begin` and `finish`: one backward does that, also through the
-non-reentrant checkpoints of the autoregressive steps; a second accumulation
-raises an error.
+The transport of the parameter gradients is bound by the link between
+the GPUs and does not shrink with the partition (one float32 copy of all
+parameters; on Piora's PCIe-only A100 nodes 11 to 15 GB/s). Starting each
+bucket's all-reduce during backward, as soon as its gradients were final,
+gave the same sums but slower updates on those nodes (commits `ca0d9f0` and
+`e95655c`, reverted): backward slowed down by more than the transport time
+that was moved into it.
 
 Two settings outside the runtime change the time of an update without
 changing its gradients:
