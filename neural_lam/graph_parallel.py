@@ -527,8 +527,10 @@ def sum_parameter_gradients(module, group=None, bucket_bytes=64 * 2**20):
     One collective decides which parameters received a gradient on any rank
     (the others keep ``None``, as before). Gradients are then summed in
     flattened buckets of at most ``bucket_bytes`` instead of one collective
-    and one host synchronization per parameter tensor. ``bucket_bytes=0``
-    selects the historical per-tensor reduction.
+    and one host synchronization per parameter tensor. Afterwards each
+    ``parameter.grad`` is a view into its bucket (a new tensor object, not
+    the one backward created). ``bucket_bytes=0`` selects the historical
+    per-tensor reduction, in place.
     """
     _group_info(group)
     parameters = list(module.parameters())
@@ -567,17 +569,17 @@ def sum_parameter_gradients(module, group=None, bucket_bytes=64 * 2**20):
         if groups[-1] and filled[key] + size > bucket_bytes:
             groups.append([])
             filled[key] = 0
-        groups[-1].append(gradient)
+        groups[-1].append(parameter)
         filled[key] = filled.get(key, 0) + size
     for groups in buckets.values():
-        for gradients in groups:
-            flat = torch.cat([gradient.reshape(-1) for gradient in gradients])
+        for members in groups:
+            flat = torch.cat([member.grad.reshape(-1) for member in members])
             dist.all_reduce(flat, op=dist.ReduceOp.SUM, group=group)
-            offset = 0
-            for gradient in gradients:
-                size = gradient.numel()
-                gradient.copy_(flat[offset : offset + size].view_as(gradient))
-                offset += size
+            # Point each gradient at its slice of the reduced bucket instead
+            # of copying it back: one kernel per parameter saved.
+            sizes = [member.numel() for member in members]
+            for member, piece in zip(members, flat.split(sizes)):
+                member.grad = piece.view_as(member)
 
 
 def owned_row_mask(owner, group=None):
