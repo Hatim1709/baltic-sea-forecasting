@@ -264,7 +264,44 @@ Limits of both modes:
 
 `sum_parameter_gradients` reduces all gradients in flattened buckets (one
 flag collective, then one collective per 64 MiB) in both modes;
-`bucket_bytes=0` selects the earlier per-tensor reduction.
+`bucket_bytes=0` selects the earlier per-tensor reduction. Afterwards each
+`parameter.grad` is a view into its reduced bucket.
+
+`OverlappedGradientSum` gives the same sums but starts each bucket's
+all-reduce during backward, as soon as the gradients of that bucket are
+final (a hook after the accumulation of each parameter gradient). The
+transport of the parameter gradients is bound by the link between the GPUs
+and does not shrink with the partition, so it is worth hiding behind
+backward:
+
+```python
+reducer = OverlappedGradientSum(model)    # once, after installation
+...
+    reducer.begin()
+    loss.backward()
+    reducer.finish()                      # instead of sum_parameter_gradients
+```
+
+The first update fixes the bucket order from rank 0's backward and is
+reduced synchronously. Buckets are sent in that one order on every rank and
+on a process group of their own, so their position relative to the halo
+exchanges does not matter. Each parameter must be accumulated exactly once
+between `begin` and `finish`: one backward does that, also through the
+non-reentrant checkpoints of the autoregressive steps; a second accumulation
+raises an error.
+
+Two settings outside the runtime change the time of an update without
+changing its gradients:
+
+- `CUBLAS_WORKSPACE_CONFIG=:4096:8` adds about 80 microseconds of host time
+  to every GPU matrix product (97 instead of 15 microseconds per call on an
+  A100 with torch 2.6.0+cu124, independent of the matrix size). PyTorch
+  needs the variable only under `torch.use_deterministic_algorithms(True)`.
+  The runner no longer sets it.
+- Gradient checkpointing of the autoregressive steps computes each step's
+  forward a second time inside backward. A sharded rank stores a fraction of
+  the activations, so checkpointing can be switched off where the full model
+  on one GPU needs it.
 
 The runner selects the mode with `--gp-mode assembled|owner_valid|sharded`
 (default `assembled`); its first-step check then compares the summed loss,
