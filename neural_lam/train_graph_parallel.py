@@ -140,8 +140,13 @@ def parse_args(argv=None):
             "this initial runner supports one forecast step with "
             "gradient checkpointing disabled"
         )
-    if args.crps_weight != 0 or args.train_distr_crps:
-        parser.error("CRPS and data-parallel/paired samplers are not supported")
+    if args.train_distr_crps or (
+        args.crps_weight != 0 and args.gp_mode == "assembled"
+    ):
+        parser.error(
+            "data-parallel/paired samplers are not supported; the CRPS "
+            "objective needs the owner_valid or sharded mode"
+        )
     if args.eval or args.load or args.restore_opt:
         parser.error("evaluation and checkpoint restoration are not supported")
     if args.optimizer != "adamw" or str(args.precision) not in (

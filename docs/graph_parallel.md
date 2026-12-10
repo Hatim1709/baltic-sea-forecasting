@@ -20,7 +20,8 @@ sharding of every model tensor. Memory reductions and useful maximum widths
 must be measured; a successful run alone is not a speedup or capacity claim.
 
 The initial runner accepts one training forecast step, float32, AdamW,
-checkpointing disabled and CRPS disabled. It supports the common global
+and checkpointing disabled; the CRPS term of the objective needs the
+owner-valid or sharded mode. It supports the common global
 configuration where the input and output grid have the same node namespace.
 Separate atmospheric/boundary input grids, checkpoint restoration,
 plotting and other precision/optimizer modes are rejected or outside this
@@ -246,7 +247,8 @@ for batch in loader:                      # same batch on every rank
 
 Limits of both modes:
 
-- Only the ELBO training objective is covered. CRPS is rejected.
+- The ELBO and the CRPS term (`--crps_weight`) are covered; the
+  data-parallel CRPS of `--train_distr_crps` is not.
 - Validation runs through `validation_step` (next section). Plots and saved
   forecasts need fields of the whole grid: gather them explicitly with
   `gather_owned`.
@@ -334,8 +336,15 @@ spread/skill ratio) are computed from these, as in the serial model. The
 same holds for inference: it uses the same forecast and the same means, and
 additionally needs the predicted fields, which `gather_owned` assembles.
 
-Not covered: sampled observation noise and example plots (both rejected),
-and the CRPS objective.
+Not covered: sampled observation noise and example plots (both rejected).
+
+The CRPS term of the training objective is such a grid mean as well
+(two trajectories sampled from the prior, almost fair CRPS, masked mean).
+Installation wraps `training_step` so that it divides by the mask sum of
+the whole grid; the term on one rank is then that rank's part, and
+`sum_r L_r = L` holds for the whole objective. A grid mean must not sit
+inside a function that gradient checkpointing recomputes during backward,
+because backward runs outside `training_step`; none does today.
 
 The runner evaluates `--gp-val-batches N` validation batches before
 training and compares every logged value and metric with the serial
@@ -343,7 +352,9 @@ validation step. The gate `tests/test_graph_parallel_validation.py` does the
 same in float64 for one to four ranks, with a loss mask of unequal weights,
 and additionally checks the RNG state after the step, one all-reduce per
 step, and that per-rank means without the mask sum of the whole grid fail
-the comparison.
+the comparison. It also compares the objective with the CRPS term: summed
+loss, input and parameter gradients and AdamW state, with and without the
+autoregressive checkpoint.
 
 ```bash
 python -m pytest --noconftest tests/test_graph_parallel_validation.py -q

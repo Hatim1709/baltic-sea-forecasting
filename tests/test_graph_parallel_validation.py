@@ -12,7 +12,12 @@ the unmodified serial step of ARModel/GraphEFM:
 * one all-reduce per validation step;
 * a negative control: without the mask sum of the whole grid the per-rank
   values do not add up to the serial value, so the comparison can fail;
-* training after validation is unchanged.
+* training after validation is unchanged;
+* the training objective with the CRPS term (two trajectories sampled from
+  the prior, almost fair CRPS, masked grid mean): summed loss, summed CRPS
+  term, input and parameter gradients and AdamW state equal the serial
+  model, with and without the real autoregressive checkpoint, and the
+  forward pass issues no collective.
 
 The loss mask has a different sum for every variable and rows of unequal
 weight, so a mean taken per rank is wrong for every partition.
@@ -29,7 +34,7 @@ import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 import torch
@@ -216,6 +221,94 @@ def _check_validation(gp, device, mode):
     )
 
 
+def _check_crps(gp, device, mode, checkpoint):
+    """ELBO plus CRPS term: loss, gradients and AdamW updates equal serial."""
+    torch.manual_seed(813)
+    parallel, owners = _validation_fixture(device)
+    parts = dist.get_world_size()
+    if parts != 2:
+        owners = {
+            name: torch.arange(value.numel()) % parts
+            for name, value in owners.items()
+        }
+    parallel.crps_weight = 0.3
+    parallel.args.crps_alpha = 0.95
+    parallel.register_buffer(
+        "per_var_std", torch.tensor([0.7, 1.3], dtype=torch.float64)
+    )
+    parallel = parallel.to(device)
+    if checkpoint:
+        parallel.grad_checkpointing = True
+        parallel.unroll_ckpt_func = MethodType(
+            owner_valid._real_checkpoint_method(), parallel
+        )
+    reference = copy.deepcopy(parallel)
+    logged = {}
+    type(reference).log_dict = lambda self, dictionary, **_: logged.setdefault(
+        id(self), {}
+    ).update(dictionary)
+    gp.install_graph_parallel(parallel, owners, mode=mode)
+    expected_optimizer = torch.optim.AdamW(reference.parameters(), lr=0.0007)
+    actual_optimizer = torch.optim.AdamW(parallel.parameters(), lr=0.0007)
+    label = f"{mode} CRPS objective" + (", checkpointed" if checkpoint else "")
+
+    for step in range(2):
+        torch.manual_seed(951 + step)
+        actual_inputs = [
+            original._leaf((2, 2, 6, 2), device),
+            original._leaf((2, 2, 6, 2), device),
+            original._leaf((2, 2, 6, 1), device),
+        ]
+        expected_inputs = [
+            value.detach().clone().requires_grad_() for value in actual_inputs
+        ]
+        empty = torch.empty((2, 2, 0, 1), dtype=torch.float64, device=device)
+        expected_optimizer.zero_grad(set_to_none=True)
+        actual_optimizer.zero_grad(set_to_none=True)
+        torch.manual_seed(1501 + step)
+        expected_loss = reference.training_step(
+            (*expected_inputs, empty, empty, None)
+        )
+        expected_rng = torch.get_rng_state()
+        torch.manual_seed(1501 + step)
+        actual_batch = (*actual_inputs, empty, empty, None)
+        if mode == "sharded":
+            actual_batch = gp.shard_batch(parallel, actual_batch)
+        with owner_valid._CollectiveCounter() as collectives:
+            actual_loss = parallel.training_step(actual_batch)
+        if collectives.count:
+            raise AssertionError(f"{label}: collective in the forward pass")
+        if not torch.equal(torch.get_rng_state(), expected_rng):
+            raise AssertionError(f"{label}: other random numbers than serial")
+        serial_term = logged[id(reference)]["crps_loss"].detach()
+        if not serial_term.abs() > 1e-3:
+            raise AssertionError("The serial CRPS term is degenerate")
+        original._assert_close(
+            gp.sum_over_ranks(logged[id(parallel)]["crps_loss"]),
+            serial_term,
+            f"{label}: summed CRPS term, step {step}",
+        )
+        original._assert_close(
+            gp.sum_over_ranks(actual_loss),
+            expected_loss,
+            f"{label}: summed loss, step {step}",
+        )
+        expected_loss.backward()
+        actual_loss.backward()
+        gp.sum_parameter_gradients(parallel)
+        for index, (actual, expected) in enumerate(
+            zip(actual_inputs, expected_inputs)
+        ):
+            original._compare_input_gradients(
+                actual, expected, f"{label}: input {index}"
+            )
+        original._compare_parameters(parallel, reference, label, gradients=True)
+        expected_optimizer.step()
+        actual_optimizer.step()
+        original._compare_parameters(parallel, reference, label)
+        original._compare_optimizer_state(actual_optimizer, expected_optimizer)
+
+
 def _worker(rank, parts, rendezvous, backend):
     torch.set_num_threads(1)
     device = torch.device("cpu")
@@ -239,6 +332,8 @@ def _worker(rank, parts, rendezvous, backend):
         gp = original._load_real_modules()
         for mode in ("owner_valid", "sharded"):
             _check_validation(gp, device, mode)
+            _check_crps(gp, device, mode, checkpoint=False)
+            _check_crps(gp, device, mode, checkpoint=True)
     finally:
         dist.destroy_process_group()
 

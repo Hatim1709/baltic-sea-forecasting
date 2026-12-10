@@ -31,7 +31,7 @@ twice.
 # Standard library
 from dataclasses import dataclass
 from itertools import count
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from typing import Dict
 
 # Third-party
@@ -631,15 +631,12 @@ def mask_owned_reductions(model, owners, group=None):
     rank compute the partial objective ``L_r`` with ``sum_r L_r = L``.
     Call ``backward`` on ``L_r`` itself, not on ``L_r / world_size``.
 
-    Only the training objective is covered by the masks alone. Metrics that
-    average over the grid divide by the mask sum; ``validation_step`` runs
-    them with the mask sum of the whole grid (``loss_mask_total``). The CRPS
-    objective is rejected.
+    The ELBO is covered by the masks alone. Quantities that average over
+    the grid divide by the mask sum: the CRPS term of the objective and the
+    validation metrics. ``training_step`` (wrapped here) and
+    ``validation_step`` run them with the mask sum of the whole grid
+    (``loss_mask_total``), which makes them per-rank parts as well.
     """
-    if getattr(model, "crps_weight", 0.0):
-        raise NotImplementedError(
-            "Owner-valid graph parallelism supports the ELBO objective only"
-        )
     if getattr(model, "_graph_parallel_owned_masks", False):
         raise ValueError("Owned-row masks are already installed")
     loss_mask = getattr(model, "loss_mask", None)
@@ -662,7 +659,30 @@ def mask_owned_reductions(model, owners, group=None):
         latent.to(device=loss_mask.device, dtype=loss_mask.dtype).unsqueeze(-1),
         persistent=False,
     )
+    _wrap_training_step(model)
     model._graph_parallel_owned_masks = True
+
+
+def _training_step_of_whole_grid(self, *args, **kwargs):
+    # Local
+    from . import metrics  # pylint: disable=import-outside-toplevel
+
+    with metrics.grid_mask_total(self.loss_mask_total):
+        return type(self).training_step(self, *args, **kwargs)
+
+
+def _wrap_training_step(model):
+    """Make grid means inside ``training_step`` parts of the whole-grid mean.
+
+    The CRPS term is ``mean_batch(sum_vars(sum_rows(m * crps) / sum_rows(m)))``.
+    With the mask sum of the whole grid as divisor, the term computed on the
+    rows of one rank is that rank's part of it, like the ELBO terms, so
+    ``sum_r L_r = L`` holds for the whole objective. The divisor applies
+    while ``training_step`` runs: a grid mean must not sit inside a function
+    that gradient checkpointing recomputes during backward (none does; the
+    checkpointed functions return per-row values).
+    """
+    model.training_step = MethodType(_training_step_of_whole_grid, model)
 
 
 def validation_step(model, batch, batch_idx=0, group=None):
@@ -914,10 +934,6 @@ def shard_model_state(model, owners, relations=None, group=None):
     rank, partition_count = _group_info(group)
     if getattr(model, "_graph_parallel_sharded", False):
         raise ValueError("Model state is already sharded")
-    if getattr(model, "crps_weight", 0.0):
-        raise NotImplementedError(
-            "Sharded graph parallelism supports the ELBO objective only"
-        )
     # Atmosphere forcing concatenated to the grid features is row-local and
     # sliced with the batch. Separate boundary or atmosphere node sets would
     # need their own ownership namespace.
@@ -1018,6 +1034,7 @@ def shard_model_state(model, owners, relations=None, group=None):
         persistent=False,
     )
     model.latent_noise_count = counts[latent_key]
+    _wrap_training_step(model)
     model.graph_parallel_rows = rows
     model.graph_parallel_counts = counts
     model._graph_parallel_sharded = True

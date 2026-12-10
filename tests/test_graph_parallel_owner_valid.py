@@ -142,7 +142,9 @@ def _check_one_layer(gp, case, device, mode):
                 )
             )
         for index, (left, right) in enumerate(
-            zip(original._tuple_output(actual), original._tuple_output(expected))
+            zip(
+                original._tuple_output(actual), original._tuple_output(expected)
+            )
         ):
             label = f"{case['name']} output {index}, step {step}"
             if mode == "sharded":
@@ -216,7 +218,9 @@ def _real_checkpoint_method():
     )
     namespace = {"torch": torch}
     exec(  # pylint: disable=exec-used
-        compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"),
+        compile(
+            ast.Module(body=[method], type_ignores=[]), str(source), "exec"
+        ),
         namespace,
     )
     return namespace["unroll_ckpt_func"]
@@ -386,7 +390,11 @@ def _check_graph_efm(gp, device, checkpoint, mode):
 
 
 def _check_guards(gp, device):
-    """Unsupported objectives and double installation are rejected."""
+    """Double installation is rejected.
+
+    The CRPS objective is accepted; tests/test_graph_parallel_validation.py
+    compares it with the serial model.
+    """
     model, owners = original._graph_efm_fixture(device)
     parts = dist.get_world_size()
     owners = {
@@ -394,13 +402,6 @@ def _check_guards(gp, device):
         for name, value in owners.items()
     }
     model.crps_weight = 0.5
-    try:
-        gp.mask_owned_reductions(model, owners)
-    except NotImplementedError:
-        pass
-    else:
-        raise AssertionError("CRPS objective must be rejected")
-    model.crps_weight = 0.0
     gp.mask_owned_reductions(model, owners)
     try:
         gp.mask_owned_reductions(model, owners)
