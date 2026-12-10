@@ -360,6 +360,36 @@ autoregressive checkpoint.
 python -m pytest --noconftest tests/test_graph_parallel_validation.py -q
 ```
 
+### Several instances in one launch
+
+An instance is what one GPU was before: it holds one batch and computes the
+whole objective of that batch, with the graph split over its `x` ranks. A
+launch of `G * x` ranks holds `G` instances and therefore `G` batches, the
+batch parallelism of ordinary data-parallel training.
+
+```python
+layout = create_instances(x)  # rank r -> instance r // x
+install_graph_parallel(model, owners, group=layout.group, mode="sharded")
+loss = model.training_step(shard_batch(model, batch))  # this instance's batch
+loss.backward()
+reduce_instance_gradients(model, layout)
+```
+
+Rank `r` of instance `g` holds the partial derivative `d_gr`. The gradient
+of the mean objective over the `G` batches is `(1/G) sum_g sum_r d_gr`: one
+sum over all ranks of the launch, divided by `G`. Halo exchange and the
+validation reduction stay within the instance (`group=layout.group`). The
+ranks of an instance need the same batch and the same random seed, other
+instances another batch and another seed. With `x = 1` this is plain
+data-parallel training.
+
+`tests/test_graph_parallel_instances.py` checks layouts `G x X` of 1x2, 2x1,
+2x2, 3x2 and 2x3 against one serial model that processes the `G` batches one
+after the other: mean objective, gradients, two AdamW updates, validation
+values and consumed random numbers, in both modes with and without
+checkpointing. Run on CPU/Gloo in float64; not yet run on GPUs. The training
+entry point does not use instances yet.
+
 ## Results and subsequent experiments
 
 The runner prints per-rank loss, step time and CUDA allocated/reserved peaks

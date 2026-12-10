@@ -32,7 +32,7 @@ twice.
 from dataclasses import dataclass
 from itertools import count
 from types import MethodType, SimpleNamespace
-from typing import Dict
+from typing import Dict, Optional
 
 # Third-party
 import torch
@@ -524,8 +524,13 @@ class ReceiverOwnedLayer(nn.Module):
         )
 
 
-def sum_parameter_gradients(module, group=None, bucket_bytes=64 * 2**20):
+def sum_parameter_gradients(
+    module, group=None, bucket_bytes=64 * 2**20, scale=1.0
+):
     """Sum partial derivatives once; no averaging and no additional DDP.
+
+    ``scale`` multiplies the summed gradients (``reduce_instance_gradients``
+    uses it for the mean over instances).
 
     One collective decides which parameters received a gradient on any rank
     (the others keep ``None``, as before). Gradients are then summed in
@@ -552,6 +557,8 @@ def sum_parameter_gradients(module, group=None, bucket_bytes=64 * 2**20):
             if parameter.grad is None:
                 parameter.grad = torch.zeros_like(parameter)
             dist.all_reduce(parameter.grad, op=dist.ReduceOp.SUM, group=group)
+            if scale != 1.0:
+                parameter.grad.mul_(scale)
         return
     flags = torch.tensor(
         [int(parameter.grad is not None) for parameter in parameters],
@@ -578,11 +585,76 @@ def sum_parameter_gradients(module, group=None, bucket_bytes=64 * 2**20):
         for members in groups:
             flat = torch.cat([member.grad.reshape(-1) for member in members])
             dist.all_reduce(flat, op=dist.ReduceOp.SUM, group=group)
+            if scale != 1.0:
+                flat.mul_(scale)
             # Point each gradient at its slice of the reduced bucket instead
             # of copying it back: one kernel per parameter saved.
             sizes = [member.numel() for member in members]
             for member, piece in zip(members, flat.split(sizes)):
                 member.grad = piece.view_as(member)
+
+
+@dataclass(frozen=True)
+class InstanceLayout:
+    """Ranks of one launch, split into equal graph-parallel instances.
+
+    An instance is what one GPU was before: it holds one batch and computes
+    the whole objective of that batch, with the graph split over its
+    ``ranks_per_instance`` ranks. Different instances hold different
+    batches, as different GPUs do in data-parallel training.
+    """
+
+    ranks_per_instance: int
+    instances: int
+    instance: int
+    local_rank: int
+    group: Optional[object]
+
+
+def create_instances(ranks_per_instance):
+    """Split the launch into instances of consecutive ranks.
+
+    Rank ``r`` belongs to instance ``r // ranks_per_instance``. Every rank
+    must call this once, at the same point of the program: creating a
+    process group is a collective of the whole launch. Pass ``layout.group``
+    to ``install_graph_parallel`` and to every reduction within an instance.
+    With one instance the group is ``None``, the whole launch.
+    """
+    rank, size = _group_info(None)
+    per = int(ranks_per_instance)
+    if per < 1 or size % per:
+        raise ValueError(
+            f"{size} ranks cannot be split into instances of "
+            f"{ranks_per_instance}"
+        )
+    instances = size // per
+    group = None
+    if instances > 1:
+        groups = [
+            dist.new_group(list(range(first, first + per)))
+            for first in range(0, size, per)
+        ]
+        group = groups[rank // per]
+    return InstanceLayout(per, instances, rank // per, rank % per, group)
+
+
+def reduce_instance_gradients(module, layout, bucket_bytes=64 * 2**20):
+    """Gradient of the mean objective over the batches of all instances.
+
+    Rank ``r`` of instance ``g`` holds the partial derivative ``d_gr`` of
+    the objective of its instance's batch. The gradient of the mean over
+    the ``G`` instances is ``(1/G) sum_g sum_r d_gr``: one sum over all
+    ranks of the launch, divided by ``G``. With one rank per instance this
+    is the gradient average of data-parallel training.
+    """
+    sum_parameter_gradients(
+        module, None, bucket_bytes, scale=1.0 / layout.instances
+    )
+
+
+def mean_over_instances(value, layout):
+    """Mean over instances of a quantity held as one part per rank."""
+    return sum_over_ranks(value) / layout.instances
 
 
 def owned_row_mask(owner, group=None):
