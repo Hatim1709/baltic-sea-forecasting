@@ -484,9 +484,69 @@ def _compare_gradient(actual, expected, rtol, atol, label="gradient"):
     }
 
 
+def _compare_update(
+    actual,
+    expected,
+    actual_gradient,
+    expected_gradient,
+    rtol,
+    atol,
+    label="update",
+    epsilon=1e-8,
+):
+    """Pointwise comparison of parameters after the first AdamW update.
+
+    AdamW divides every gradient element by its own magnitude: the first
+    update moves a weight by the learning rate times ``g / (|g| + eps)``,
+    which is the sign of ``g`` unless ``|g|`` is near ``eps``. An element
+    whose gradient is at the rounding level of its tensor, which
+    ``_compare_gradient`` accepts, can therefore have the opposite sign or
+    be exactly zero in the other run, and its update then differs by up to
+    twice the learning rate. A mismatching element is accepted only in that
+    case (gradient signs differ, or a gradient within 1000 ``eps`` of zero)
+    and is counted; every other mismatch fails.
+    """
+    actual = actual.detach().cpu()
+    expected = expected.detach().cpu()
+    if actual.shape != expected.shape or actual.dtype != expected.dtype:
+        raise AssertionError(f"{label}: shape or dtype differs")
+    delta = (actual.double() - expected.double()).abs()
+    mismatch = ~torch.isclose(actual, expected, rtol=rtol, atol=atol)
+    count = int(mismatch.sum())
+    if count:
+        if actual_gradient is None or expected_gradient is None:
+            raise AssertionError(f"{label}: updated without a gradient")
+        here = actual_gradient.detach().cpu().double()
+        serial = expected_gradient.detach().cpu().double()
+        sensitive = (torch.sign(here) != torch.sign(serial)) | (
+            torch.minimum(here.abs(), serial.abs()) < 1000 * epsilon
+        )
+        unexplained = mismatch & ~sensitive
+        if unexplained.any():
+            worst = int(torch.where(unexplained, delta, -1.0).argmax())
+            raise AssertionError(
+                f"{label}: {int(unexplained.sum())} of {actual.numel()} "
+                "updated elements differ although their gradients have the "
+                "same sign; largest difference "
+                f"{float(delta.reshape(-1)[worst])!r} "
+                f"with gradients {float(here.reshape(-1)[worst])!r} here and "
+                f"{float(serial.reshape(-1)[worst])!r} serial"
+            )
+    return {
+        "max_absolute_error": (
+            float(delta[~mismatch].max()) if (~mismatch).any() else 0.0
+        ),
+        "sign_sensitive_elements": count,
+        "largest_sign_sensitive_difference": (
+            float(delta[mismatch].max()) if count else 0.0
+        ),
+    }
+
+
 def _check_reference(reference, loss, predictions, named_parameters, args):
     """Run the same check on every rank, then fail collectively."""
     errors = {}
+    sign_sensitive = {"elements": 0, "largest_difference": 0.0}
     gradient_errors = {}
     failure = None
 
@@ -524,7 +584,21 @@ def _check_reference(reference, loss, predictions, named_parameters, args):
             )
             if statistics is not None:
                 gradient_errors[name] = statistics
-            close(f"optimizer.{name}", parameter, reference["parameters"][name])
+            statistics = _compare_update(
+                parameter,
+                reference["parameters"][name],
+                actual,
+                expected,
+                args.gp_rtol,
+                args.gp_atol,
+                f"optimizer.{name}",
+            )
+            errors[f"optimizer.{name}"] = statistics["max_absolute_error"]
+            sign_sensitive["elements"] += statistics["sign_sensitive_elements"]
+            sign_sensitive["largest_difference"] = max(
+                sign_sensitive["largest_difference"],
+                statistics["largest_sign_sensitive_difference"],
+            )
     except (AssertionError, RuntimeError) as exc:
         failure = str(exc)
     failures = _gather(failure)
@@ -564,6 +638,14 @@ def _check_reference(reference, loss, predictions, named_parameters, args):
                 row["elements"] for row in gradient_errors.values()
             ),
             "per_tensor": gradient_errors,
+        },
+        "update_comparison": {
+            "criterion": "pointwise, except elements whose first gradients "
+            "differ in sign or are within 1000 eps of zero",
+            "sign_sensitive_elements": sign_sensitive["elements"],
+            "largest_sign_sensitive_difference": sign_sensitive[
+                "largest_difference"
+            ],
         },
         "checked": "loss, predictions, parameter gradients, AdamW update",
     }

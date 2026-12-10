@@ -11,6 +11,7 @@ import torch
 # First-party
 from neural_lam.train_graph_parallel import (
     _compare_gradient,
+    _compare_update,
     _digest,
     _launch_geometry,
     _rng_state,
@@ -155,4 +156,74 @@ def test_gradient_comparison_rejects_shape_and_dtype_changes():
     with pytest.raises(AssertionError, match="dtypes differ"):
         _compare_gradient(
             torch.zeros(2), torch.zeros(2).double(), rtol=1e-4, atol=1e-5
+        )
+
+
+def test_update_comparison_counts_sign_flips_of_rounding_level_gradients():
+    # Values of job 102099: one weight moved by +lr here and -lr serial
+    # because its gradient, 1e-9 of the largest in the tensor, changed sign.
+    serial = torch.tensor([0.5, -0.25, 0.035])
+    here = serial + torch.tensor([0.0, 0.0, 0.002])
+    statistics = _compare_update(
+        here,
+        serial,
+        torch.tensor([595415.0, -3.0, -6.4e-4]),
+        torch.tensor([595415.0, -3.0, 6.1e-5]),
+        rtol=1e-4,
+        atol=1e-5,
+    )
+    assert statistics["sign_sensitive_elements"] == 1
+    assert abs(statistics["largest_sign_sensitive_difference"] - 0.002) < 1e-6
+    assert statistics["max_absolute_error"] == 0.0
+    # A gradient that is exactly zero in one run gives no update there.
+    statistics = _compare_update(
+        serial + torch.tensor([0.0, 0.0, 0.001]),
+        serial,
+        torch.tensor([1.0, -3.0, 0.0]),
+        torch.tensor([1.0, -3.0, 0.016]),
+        rtol=1e-4,
+        atol=1e-5,
+    )
+    assert statistics["sign_sensitive_elements"] == 1
+
+
+@pytest.mark.parametrize(
+    "here_gradient,serial_gradient",
+    [
+        ([1.0, -3.0, 2.0], [1.0, -3.0, 2.0]),
+        ([1.0, -3.0, 2.0], [1.0, -3.0, 2.5]),
+        (None, None),
+    ],
+)
+def test_update_comparison_rejects_differences_with_equal_gradient_signs(
+    here_gradient, serial_gradient
+):
+    serial = torch.tensor([0.5, -0.25, 0.035])
+    here = serial + torch.tensor([0.0, 0.0, 0.002])
+    as_tensor = lambda v: None if v is None else torch.tensor(v)  # noqa: E731
+    with pytest.raises(AssertionError):
+        _compare_update(
+            here,
+            serial,
+            as_tensor(here_gradient),
+            as_tensor(serial_gradient),
+            rtol=1e-4,
+            atol=1e-5,
+        )
+
+
+def test_update_comparison_accepts_equal_updates_and_rejects_shapes():
+    value = torch.tensor([0.5, -0.25])
+    statistics = _compare_update(value, value, None, None, 1e-4, 1e-5)
+    assert statistics["sign_sensitive_elements"] == 0
+    with pytest.raises(AssertionError, match="shape or dtype"):
+        _compare_update(value, value.double(), None, None, 1e-4, 1e-5)
+    with pytest.raises(AssertionError):
+        _compare_update(
+            torch.tensor([float("nan")]),
+            torch.tensor([1.0]),
+            torch.tensor([1.0]),
+            torch.tensor([1.0]),
+            1e-4,
+            1e-5,
         )
