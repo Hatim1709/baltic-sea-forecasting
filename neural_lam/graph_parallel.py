@@ -380,10 +380,17 @@ class ReceiverOwnedLayer(nn.Module):
         count_rec = self.plan.owned_node_ids.numel()
         if isinstance(layer, InteractionNet):
             local_edges[0] += count_rec
-        layer.edge_index = local_edges.to(layer.edge_index.device)
+        device = layer.edge_index.device
+        layer.edge_index = local_edges.to(device)
         layer.num_rec = count_rec
+        # Keep the index buffers on the layer's device: an adapter installed
+        # after ``model.to(device)`` would otherwise copy them from the host
+        # in every forward call.
+        for name, value in self._buffers.items():
+            self._buffers[name] = value.to(device)
+        self._dropout_checked = None
 
-    def forward(self, send_rep, rec_rep, edge_rep, emb=None):
+    def _reject_dropout(self):
         if any(
             getattr(module, "mc_dropout_p", 0.0) > 0.0
             or (
@@ -397,6 +404,12 @@ class ReceiverOwnedLayer(nn.Module):
                 "Graph-parallel layers require deterministic MLPs; "
                 "globally indexed dropout is not implemented"
             )
+        self._dropout_checked = self.training
+
+    def forward(self, send_rep, rec_rep, edge_rep, emb=None):
+        if self._dropout_checked is not self.training:
+            # Once per train/eval switch instead of once per call
+            self._reject_dropout()
         sharded = self.mode == "sharded"
         expected = (
             (
@@ -435,15 +448,19 @@ class ReceiverOwnedLayer(nn.Module):
         owned_senders = (
             send_rep if sharded else send_rep.index_select(-2, source_ids)
         )
-        senders = _HaloExchange.apply(
-            owned_senders,
-            send_indices,
-            recv_indices,
-            self.plan.halo_node_ids.numel(),
-            self.peers,
-            self.group,
-            self.tag,
-        )
+        if self.peers:
+            senders = _HaloExchange.apply(
+                owned_senders,
+                send_indices,
+                recv_indices,
+                self.plan.halo_node_ids.numel(),
+                self.peers,
+                self.group,
+                self.tag,
+            )
+        else:
+            # No peer sends to or receives from this rank for this relation
+            senders = owned_senders
         if sharded:
             local = self.local_layer(senders, rec_rep, edge_rep, emb)
             if self.plan.owned_edge_ids.numel():
