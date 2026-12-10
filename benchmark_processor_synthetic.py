@@ -62,8 +62,6 @@ def main():
                 edges = np.stack((src, dst))
             else:
                 topology = read_graph(a.graph_dir)
-                if any(k.startswith('mesh_') and k != 'mesh_0' for k in topology.counts):
-                    raise ValueError('Use a non-hierarchical GraphCast graph')
                 n = topology.counts['mesh_0']
                 edges = topology.relations['m2m_0'][2]
             e = edges.shape[1]
