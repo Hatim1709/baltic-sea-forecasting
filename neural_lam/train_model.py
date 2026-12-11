@@ -340,6 +340,19 @@ def build_parser():
         help="Graph-parallel runtime mode (default: sharded)",
     )
     parser.add_argument(
+        "--deterministic",
+        type=str,
+        default="on",
+        choices=["on", "off"],
+        help="on: the trainer enables torch.use_deterministic_algorithms, "
+        "so that a repeat with the same seed on the same number of GPUs "
+        "gives identical numbers; sums over graph edges and their "
+        "gradients then run as a sorted accumulation on the GPU, which "
+        "made an update 4 times longer on one A100 at hidden_dim 1024. "
+        "off: the faster default algorithms; repeats differ in the last "
+        "bits (default: on)",
+    )
+    parser.add_argument(
         "--garbage_collection",
         type=str,
         default="default",
@@ -1082,7 +1095,7 @@ def main(input_args=None):
             strategy = InstanceStrategy()
         return pl.Trainer(
             max_epochs=max_epochs,
-            deterministic=True,
+            deterministic=args.deterministic == "on",
             strategy=strategy,
             accelerator=device_name,
             num_nodes=args.num_nodes,

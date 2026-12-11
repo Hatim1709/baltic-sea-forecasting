@@ -464,6 +464,31 @@ updates): on 4 GPUs in sharded mode every rank ran a full collection of
 update was not resolved by one run per mode, and the `off` run was
 disturbed for 30 updates and shows nothing either way.
 
+### Deterministic mode and the duration of an update
+
+`train_model` builds its trainer with `deterministic=True`, as the upstream
+code does. PyTorch then replaces the sums over graph edges (`scatter_add_`)
+and the gradients of row selections (`index_add_`) on the GPU by a sorted
+accumulation. `--deterministic off` uses the default algorithms; `on`
+remains the default.
+
+Measured with the benchmark runner, not with `train_model` (Piora job
+103524, 1 degree reference workload, hidden width 1024, BF16, A100):
+
+| | `on` | `off` |
+| --- | --- | --- |
+| 1 GPU | 2420 ms | 606 ms |
+| 4 GPUs, sharded | 948 ms | 370 ms |
+
+`train_model` with the mode on took 2431 ms and about 1100 ms for the same
+workload (job 102823). The first update in FP32 agrees to 1e-7 relative
+between the two modes. `on` gives identical numbers only for a repeat with
+the same seed on the same number of GPUs; a different partition changes
+the order of the sums in either mode. State the mode with every timing: a
+speed-up against a single-GPU run with the mode on is larger (2.55 on 4
+GPUs) than against one with the mode off (1.64). `train_model
+--deterministic off` has not been run on GPUs yet.
+
 ## Results and subsequent experiments
 
 The runner prints per-rank loss, step time and CUDA allocated/reserved peaks
