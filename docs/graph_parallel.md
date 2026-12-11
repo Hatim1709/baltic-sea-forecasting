@@ -486,8 +486,15 @@ between the two modes. `on` gives identical numbers only for a repeat with
 the same seed on the same number of GPUs; a different partition changes
 the order of the sums in either mode. State the mode with every timing: a
 speed-up against a single-GPU run with the mode on is larger (2.55 on 4
-GPUs) than against one with the mode off (1.64). `train_model
---deterministic off` has not been run on GPUs yet.
+GPUs) than against one with the mode off (1.64).
+
+`train_model` in both modes (job 103563, same workload, `--num_workers 1`,
+time from batch start to batch end): one GPU 616 ms with `off` and 2431 ms
+with `on`; 4 GPUs sharded 935 ms with `on`. With `off` on 4 GPUs the
+update itself takes 365 ms, as in the benchmark, but the loop completes
+one only about every 620 ms: three ranks wait for the fourth to start the
+next update. The data loader with one worker per rank is suspected; this
+is not measured yet.
 
 ## Results and subsequent experiments
 
