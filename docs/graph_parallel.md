@@ -437,6 +437,26 @@ last two agree to 1.9e-8). One run with BF16, two forecast steps and the
 CRPS term on 2 x 2 GPUs completed. Not checked: the multi-phase schedulers,
 more than one node, the 0.25 degree data, a full training run.
 
+### Garbage collections during training (diagnosis)
+
+In the benchmark of the sharded mode every rank ran a full collection of the
+Python garbage collector about every ten updates, about 250 ms each, inside
+the update; the other ranks of the instance wait for it (project findings
+log F-046). Whether the training command does the same is measured with
+
+```bash
+python -m neural_lam.train_model ... --garbage_collection log
+```
+
+which writes `saved_models/<run>/garbage-collection-rank<r>.json`: per
+update its wall time and the collections that began inside it, and a
+summary (full collections, their mean duration, their share of the update
+time). `freeze` records the same after `gc.freeze()` at the start of
+fitting, `off` with the collector switched off while fitting. The three
+modes synchronise the GPU around every update. The default changes
+nothing. `tests/test_collection_log.py` checks the record; no mode has been
+run on GPUs yet.
+
 ## Results and subsequent experiments
 
 The runner prints per-rank loss, step time and CUDA allocated/reserved peaks

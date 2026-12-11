@@ -340,6 +340,18 @@ def build_parser():
         help="Graph-parallel runtime mode (default: sharded)",
     )
     parser.add_argument(
+        "--garbage_collection",
+        type=str,
+        default="default",
+        choices=["default", "log", "freeze", "off"],
+        help="Diagnosis of the Python garbage collector during training. "
+        "log: record every collection per update in "
+        "saved_models/<run>/garbage-collection-rank<r>.json; freeze: as "
+        "log, after gc.freeze() when fitting starts; off: as freeze, with "
+        "the collector switched off while fitting. All three synchronise "
+        "the GPU around every update (default: default, nothing changes)",
+    )
+    parser.add_argument(
         "--train_distr_crps",
         action="store_true",
         help="Run training using CRPS-loss distributed across multiple GPUs"
@@ -1000,6 +1012,21 @@ def main(input_args=None):
                 ranks_per_instance=args.graph_parallel_gpus,
                 mode=args.graph_parallel_mode,
                 seed=args.seed,
+            )
+        )
+    if args.garbage_collection != "default":
+        # After GraphParallelInstances: callbacks run in this order, so the
+        # runtime's tables exist when the recorder starts (and freezes)
+        # First-party
+        from neural_lam.collection_log import (
+            CollectionRecorder,
+            lightning_callback,
+        )
+
+        callbacks.append(
+            lightning_callback(
+                CollectionRecorder(args.garbage_collection),
+                f"saved_models/{run_name}",
             )
         )
     callbacks.append(
