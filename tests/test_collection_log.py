@@ -179,6 +179,10 @@ def test_lightning_callback_writes_one_record_per_update(tmp_path):
         (tmp_path / "garbage-collection-rank0.json").read_text()
     )
     assert len(written["updates"]) == 8 and written["world_size"] == 1
+    assert (
+        written["deterministic_algorithms"]
+        is torch.are_deterministic_algorithms_enabled()
+    )
     assert [u["batch"] for u in written["updates"]] == [0, 1, 2, 3] * 2
     assert written["summary"]["updates"] == 7
     assert recorder not in gc.callbacks

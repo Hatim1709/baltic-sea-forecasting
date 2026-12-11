@@ -234,6 +234,9 @@ def lightning_callback(recorder, directory, skip=5):
                 skip=skip,
                 rank=trainer.global_rank,
                 world_size=trainer.world_size,
+                deterministic_algorithms=(
+                    torch.are_deterministic_algorithms_enabled()
+                ),
             )
             if trainer.is_global_zero:
                 print(
