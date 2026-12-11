@@ -91,6 +91,37 @@ def test_collections_are_attributed_to_the_update_they_begin_in():
     }
 
 
+def test_updates_carry_time_stamps_and_the_time_since_the_previous():
+    # three updates of 300 ms; 200 ms pass between the first two, an epoch
+    # ends after the second, and the third begins 5 s later
+    recorder = collection_log.CollectionRecorder(
+        "log",
+        clock=Clock(10.0, 10.3, 10.5, 10.8, 15.8, 16.1),
+        wall=Clock(1000.0, 1000.3, 1000.5, 1000.8, 1005.8, 1006.1),
+    )
+    recorder.begin_update()
+    first = recorder.end_update(epoch=0, batch=0)
+    recorder.begin_update()
+    second = recorder.end_update(epoch=0, batch=1)
+    recorder.end_epoch()
+    recorder.begin_update()
+    third = recorder.end_update(epoch=1, batch=0)
+
+    assert first["since_previous_ms"] is None
+    assert (first["start_unix"], first["end_unix"]) == (1000.0, 1000.3)
+    assert second["since_previous_ms"] == pytest.approx(200)
+    assert (second["start_unix"], second["end_unix"]) == (1000.5, 1000.8)
+    # the pause across the end of an epoch is not a wait for a batch
+    assert third["since_previous_ms"] is None
+    assert third["start_unix"] == 1005.8
+
+    summary = recorder.summary()
+    assert summary["mean_ms_since_previous_update"] == pytest.approx(200)
+    assert summary["median_ms_since_previous_update"] == pytest.approx(200)
+    # none of the remaining updates has a predecessor in its epoch
+    assert recorder.summary(skip=2)["mean_ms_since_previous_update"] is None
+
+
 def test_end_without_begin_records_nothing():
     recorder = collection_log.CollectionRecorder("log")
     assert recorder.end_update() is None and recorder.updates == []
@@ -184,5 +215,12 @@ def test_lightning_callback_writes_one_record_per_update(tmp_path):
         is torch.are_deterministic_algorithms_enabled()
     )
     assert [u["batch"] for u in written["updates"]] == [0, 1, 2, 3] * 2
+    # the time since the previous update, within an epoch only
+    without = [u["since_previous_ms"] is None for u in written["updates"]]
+    assert without == [True, False, False, False] * 2
+    starts = [u["start_unix"] for u in written["updates"]]
+    assert starts == sorted(starts)
+    assert all(u["end_unix"] >= u["start_unix"] for u in written["updates"])
+    assert written["cpus_available"] >= 1 and "loader_workers" in written
     assert written["summary"]["updates"] == 7
     assert recorder not in gc.callbacks

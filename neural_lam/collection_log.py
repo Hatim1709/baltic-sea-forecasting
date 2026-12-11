@@ -17,6 +17,13 @@ other ranks wait for it at the next collective.
 The record is diagnostic. In every mode other than ``default`` the GPU is
 synchronised at the start and at the end of every update so that the update
 time is a wall time.
+
+Every update also carries the time of day at its start and end
+(``start_unix``, ``end_unix``) and the time since the previous update of the
+same process ended (``since_previous_ms``): fetching the batch, moving it to
+the device and whatever the trainer does between two updates. The ranks of
+one node share a clock, so their records can be laid side by side; a rank
+that begins an update later than its peers shows in ``start_unix``.
 """
 
 # Standard library
@@ -34,15 +41,19 @@ LISTED_FROM_MS = 1.0
 class CollectionRecorder:
     """Collections of this process, attributed to training updates."""
 
-    def __init__(self, mode="log", clock=time.perf_counter):
+    def __init__(self, mode="log", clock=time.perf_counter, wall=time.time):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
         self.mode = mode
         self.clock = clock
+        self.wall = wall
         self.updates = []
         self._events = []
         self._collection_start = None
         self._update_start = None
+        self._update_start_unix = None
+        self._previous_end = None
+        self._since_previous_ms = None
         self._active = False
 
     # -- the interpreter's hook ------------------------------------------
@@ -85,6 +96,17 @@ class CollectionRecorder:
     # -- updates -----------------------------------------------------------
     def begin_update(self):
         self._update_start = self.clock()
+        self._update_start_unix = self.wall()
+        self._since_previous_ms = (
+            None
+            if self._previous_end is None
+            else 1000 * (self._update_start - self._previous_end)
+        )
+
+    def end_epoch(self):
+        """The next update's ``since_previous_ms`` would span the epoch's
+        end (validation, saving); leave it empty instead."""
+        self._previous_end = None
 
     def end_update(self, **labels):
         """Close the update begun last and attribute the collections to it.
@@ -95,12 +117,17 @@ class CollectionRecorder:
         if self._update_start is None:
             return None
         end = self.clock()
+        end_unix = self.wall()
+        self._previous_end = end
         events, self._events = self._events, []
         inside = [e for e in events if e["start"] >= self._update_start]
         before = [e for e in events if e["start"] < self._update_start]
         record = {
             **labels,
             "ms": 1000 * (end - self._update_start),
+            "start_unix": self._update_start_unix,
+            "end_unix": end_unix,
+            "since_previous_ms": self._since_previous_ms,
             "full_ms": [e["ms"] for e in inside if e["generation"] == 2],
             "other_listed_ms": [
                 e["ms"]
@@ -137,6 +164,11 @@ class CollectionRecorder:
         full = [ms for u in updates for ms in u["full_ms"]]
         with_full = [u for u in updates if u["full_ms"]]
         without_full = [u["ms"] for u in updates if not u["full_ms"]]
+        waits = [
+            u["since_previous_ms"]
+            for u in updates
+            if u.get("since_previous_ms") is not None
+        ]
         result.update(
             {
                 "mean_ms": statistics.mean(times),
@@ -161,6 +193,12 @@ class CollectionRecorder:
                 ),
                 "collections_ms_between_updates": sum(
                     u["between"]["collections_ms"] for u in updates
+                ),
+                "mean_ms_since_previous_update": (
+                    statistics.mean(waits) if waits else None
+                ),
+                "median_ms_since_previous_update": (
+                    statistics.median(waits) if waits else None
                 ),
             }
         )
@@ -192,6 +230,9 @@ def lightning_callback(recorder, directory, skip=5):
     updates (start-up). Lightning is imported here so that the recorder can
     be used and tested without it.
     """
+    # Standard library
+    import os
+
     # Third-party
     import pytorch_lightning as pl
     import torch
@@ -225,6 +266,9 @@ def lightning_callback(recorder, directory, skip=5):
                 epoch=trainer.current_epoch, batch=batch_idx
             )
 
+        def on_train_epoch_end(self, trainer, pl_module):
+            self.recorder.end_epoch()
+
         def on_fit_end(self, trainer, pl_module):
             # Written before stop(): the summary states the collector as it
             # was while fitting
@@ -237,6 +281,8 @@ def lightning_callback(recorder, directory, skip=5):
                 deterministic_algorithms=(
                     torch.are_deterministic_algorithms_enabled()
                 ),
+                loader_workers=getattr(trainer.datamodule, "num_workers", None),
+                cpus_available=len(os.sched_getaffinity(0)),
             )
             if trainer.is_global_zero:
                 print(
