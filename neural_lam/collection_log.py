@@ -226,7 +226,8 @@ def lightning_callback(recorder, directory, skip=5):
             )
 
         def on_fit_end(self, trainer, pl_module):
-            self.recorder.stop()
+            # Written before stop(): the summary states the collector as it
+            # was while fitting
             path = self.recorder.write(
                 self.directory
                 / f"garbage-collection-rank{trainer.global_rank}.json",
@@ -240,5 +241,6 @@ def lightning_callback(recorder, directory, skip=5):
                     + json.dumps(self.recorder.summary(skip))
                     + f" -> {path}"
                 )
+            self.recorder.stop()
 
     return GarbageCollectionLog()

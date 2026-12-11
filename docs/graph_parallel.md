@@ -454,8 +454,15 @@ summary (full collections, their mean duration, their share of the update
 time). `freeze` records the same after `gc.freeze()` at the start of
 fitting, `off` with the collector switched off while fitting. The three
 modes synchronise the GPU around every update. The default changes
-nothing. `tests/test_collection_log.py` checks the record; no mode has been
-run on GPUs yet.
+nothing. `tests/test_collection_log.py` checks the record.
+
+First run (Piora job 102823, 1 degree reference workload at width 1024, 60
+updates): on 4 GPUs in sharded mode every rank ran a full collection of
+315 to 380 ms every 17 to 21 updates, and 8 of 60 updates carried one
+(about 4 % of the mean update); on one GPU 3 collections of about 195 ms
+(0.4 %). With `freeze` a full collection took 3 to 5 ms. A gain in the mean
+update was not resolved by one run per mode, and the `off` run was
+disturbed for 30 updates and shows nothing either way.
 
 ## Results and subsequent experiments
 
