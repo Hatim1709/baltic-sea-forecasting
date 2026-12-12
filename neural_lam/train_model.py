@@ -391,6 +391,18 @@ def build_parser():
         "bits (default: on)",
     )
     parser.add_argument(
+        "--matmul_precision",
+        type=str,
+        default="high",
+        choices=["highest", "high", "medium"],
+        help="Precision of float32 matrix products on the GPU "
+        "(torch.set_float32_matmul_precision). high and medium allow TF32 "
+        "on GPUs that have it (A100, not V100): faster, but about 3 "
+        "decimal digits per product, and float32 runs on different "
+        "numbers of GPUs then agree only to about 1e-4. highest: full "
+        "float32 products, also in cuDNN (default: high)",
+    )
+    parser.add_argument(
         "--garbage_collection",
         type=str,
         default="default",
@@ -1012,9 +1024,11 @@ def main(input_args=None):
     # Instantiate model + trainer
     if torch.cuda.is_available():
         device_name = "cuda"
-        torch.set_float32_matmul_precision(
-            "high"
-        )  # Allows using Tensor Cores on A100s
+        # "high" (the default) allows TF32 on the Tensor Cores of A100s
+        torch.set_float32_matmul_precision(args.matmul_precision)
+        if args.matmul_precision == "highest":
+            torch.backends.cuda.matmul.allow_tf32 = False
+            torch.backends.cudnn.allow_tf32 = False
     else:
         device_name = "cpu"
 

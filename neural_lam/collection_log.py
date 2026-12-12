@@ -282,6 +282,7 @@ def lightning_callback(recorder, directory, skip=5):
                     torch.are_deterministic_algorithms_enabled()
                 ),
                 loader_workers=getattr(trainer.datamodule, "num_workers", None),
+                float32_matmul_precision=torch.get_float32_matmul_precision(),
                 cpus_available=len(os.sched_getaffinity(0)),
             )
             if trainer.is_global_zero:
