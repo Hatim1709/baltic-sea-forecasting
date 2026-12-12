@@ -541,8 +541,18 @@ What to keep in mind:
 - The workers of all ranks together must deliver more batches per second
   than the instance computes. Leave `--num_workers` at its default of 4
   unless the node is short of CPU cores; the jobs above that waited had set
-  it to 1. Loading time grows with the grid, the update time falls with the
-  number of GPUs, and neither has been measured at 0.25 degree.
+  it to 1. Loading time grows with the grid and the update time falls with
+  the number of GPUs.
+- At 0.25 degree (675 219 grid nodes, 465 MB per sample) a sample takes
+  3.1 s to load after the change and 4.1 s before (Piora job 103790, CPU
+  only, samples the same byte for byte). One worker delivers a batch every
+  3.3 to 3.5 s, 2 workers every 1.7 s, 4 workers every 0.64 to 0.81 s. The
+  benchmark's update at hidden width 512 takes 2346 ms on one GPU and
+  903 ms on 4: one worker is too slow even for one GPU, and 4 workers per
+  rank are at the limit on 4 GPUs. No training run was made at 0.25
+  degree; check `since_previous_ms` in the first one. About 1.3 s of the
+  3.1 s go into `xr.concat` of the forcing windows, which builds the values
+  of the grid's multi-index to compare them; not changed.
 - At the start of every epoch the loader begins anew, and the first batch
   arrives after about one loading time (480 ms; 720 to 820 ms before the
   change). The ranks receive it at different times, so the first update of
