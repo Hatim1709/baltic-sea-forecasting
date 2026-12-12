@@ -495,6 +495,27 @@ update itself takes 365 ms, as in the benchmark, but the loop completes
 one only about every 620 ms: three ranks wait for the fourth to start the
 next update. The cause is the data loader, see the next section.
 
+### Precision of float32 matrix products (`--matmul_precision`)
+
+`train_model` sets `torch.set_float32_matmul_precision("high")`, as the
+upstream code does. On GPUs with TF32 (A100) float32 matrix products then
+keep about 3 decimal digits; a V100 has no TF32 and computes them in full
+float32. A run on 4 GPUs multiplies matrices of other shapes than a run on
+one GPU, so with TF32 the two differ from the first update:
+
+| 1 degree graph, 12 updates, 1 against 4 GPUs | Saved weights (relative L2) |
+| --- | --- |
+| piora6, V100 (job 102111) | 1.2e-8 |
+| piora1, A100, `high` (jobs 103798, 103799) | 2.9e-4 |
+
+This is not an error of the graph-parallel modes: three versions of the
+code give the same weights bit for bit on the same node, and float64 runs
+agree to 3e-14 of the update. `--matmul_precision highest` computes the
+products in full float32 on every GPU. Use it, or `--precision 64`, for
+equality checks through `train_model`; `train_graph_parallel.py` and the
+benchmark runner always use `highest`. With the collection log on, the
+setting is recorded per rank as `float32_matmul_precision`.
+
 ### Data loading has to keep up with the update
 
 Every rank loads its own batch, and an update begins when the last rank of
