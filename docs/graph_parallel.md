@@ -543,16 +543,27 @@ What to keep in mind:
   unless the node is short of CPU cores; the jobs above that waited had set
   it to 1. Loading time grows with the grid and the update time falls with
   the number of GPUs.
-- At 0.25 degree (675 219 grid nodes, 465 MB per sample) a sample takes
-  3.1 s to load after the change and 4.1 s before (Piora job 103790, CPU
-  only, samples the same byte for byte). One worker delivers a batch every
-  3.3 to 3.5 s, 2 workers every 1.7 s, 4 workers every 0.64 to 0.81 s. The
-  benchmark's update at hidden width 512 takes 2346 ms on one GPU and
-  903 ms on 4: one worker is too slow even for one GPU, and 4 workers per
-  rank are at the limit on 4 GPUs. No training run was made at 0.25
-  degree; check `since_previous_ms` in the first one. About 1.3 s of the
-  3.1 s go into `xr.concat` of the forcing windows, which builds the values
-  of the grid's multi-index to compare them; not changed.
+- A second change removes the comparison of coordinates when the forcing
+  windows of a sample are joined (`WeatherDataset._concat_steps`): the
+  windows are slices of one array, and `xr.concat` otherwise builds the
+  tuple of every grid node to compare the grid's multi-index. Samples and
+  windows, coordinates included, are identical (Piora job 103793, CPU
+  only). Loading one sample, median:
+
+  | | As upstream | Statistics once | and windows joined directly |
+  | --- | --- | --- | --- |
+  | 1 degree (29 MB per sample) | 560 ms | 274 ms | 130 ms |
+  | 0.25 degree (465 MB per sample) | 4.1 s | 3.1 s | 1.7 s |
+
+- At 0.25 degree (675 219 grid nodes) one worker now delivers a batch
+  every 1.9 s, 2 workers every 0.9 s and 4 workers every 0.36 s (job
+  103792; before both changes 4.4, 2.1 and about 0.8 s). The benchmark's
+  update takes 2346 ms on one GPU and 903 ms on 4 at hidden width 512,
+  and 412 to 620 ms on 4 GPUs at width 256. The default of 4 workers per
+  rank covers these; with one or two workers the 4-GPU runs would wait.
+  No training run was made at 0.25 degree: check `since_previous_ms` in
+  the first one. What remains of the 1.7 s is the standardisation
+  arithmetic on 465 MB (about 0.8 s) and reading (about 0.5 s).
 - At the start of every epoch the loader begins anew, and the first batch
   arrives after about one loading time (480 ms; 720 to 820 ms before the
   change). The ranks receive it at different times, so the first update of

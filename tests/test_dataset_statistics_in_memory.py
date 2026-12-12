@@ -101,3 +101,34 @@ def test_samples_equal_those_with_lazy_statistics():
                 torch.nan_to_num(new.double(), nan=-9e99),
                 torch.nan_to_num(old.double(), nan=-9e99),
             )
+
+
+def test_windows_equal_those_of_the_default_concatenation(monkeypatch):
+    """`_concat_steps` skips the comparison of coordinates; the windows
+    must be identical to those of a plain `xr.concat`, coordinates and all.
+    """
+    # Third-party
+    import xarray as xr
+
+    # First-party
+    import neural_lam.weather_dataset as weather_dataset
+
+    dataset = make(Datastore(n_grid_points=100, n_timesteps=10))
+    new = dataset._slice_forcing_time(dataset.da_forcing, idx=1, n_steps=2)
+    sample = dataset[1]
+
+    calls = []
+
+    def plain(da_list):
+        calls.append(len(da_list))
+        return xr.concat(da_list, dim="time")
+
+    monkeypatch.setattr(
+        weather_dataset.WeatherDataset, "_concat_steps", staticmethod(plain)
+    )
+    old = dataset._slice_forcing_time(dataset.da_forcing, idx=1, n_steps=2)
+    assert calls == [2]
+    xr.testing.assert_identical(new, old)
+    assert list(new.coords) == list(old.coords)
+    for a, b in zip(sample, dataset[1]):
+        assert torch.equal(a, b)
