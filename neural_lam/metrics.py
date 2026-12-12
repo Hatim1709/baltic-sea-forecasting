@@ -1,3 +1,6 @@
+# Standard library
+from contextlib import contextmanager
+
 # Third-party
 import torch
 
@@ -16,6 +19,24 @@ def get_metric(metric_name):
         metric_name_lower in DEFINED_METRICS
     ), f"Unknown metric: {metric_name}"
     return DEFINED_METRICS[metric_name_lower]
+
+
+# Graph-parallel execution (neural_lam.graph_parallel): a rank holds part of
+# the grid rows. While this is set, a grid mean divides the sum over the rows
+# of this rank by the mask sum of the whole grid, shape (d_state,), so the
+# reduced values of all ranks add up to the metric of the whole grid.
+_GRID_MASK_TOTAL = None
+
+
+@contextmanager
+def grid_mask_total(total):
+    """Divide grid means by ``total`` instead of the local mask sum."""
+    global _GRID_MASK_TOTAL  # pylint: disable=global-statement
+    previous, _GRID_MASK_TOTAL = _GRID_MASK_TOTAL, total
+    try:
+        yield
+    finally:
+        _GRID_MASK_TOTAL = previous
 
 
 def mask_and_reduce_metric(metric_entry_vals, mask, average_grid, sum_vars):
@@ -39,9 +60,12 @@ def mask_and_reduce_metric(metric_entry_vals, mask, average_grid, sum_vars):
 
     # Optionally reduce last two dimensions
     if average_grid:  # Reduce grid first
-        metric_entry_vals = torch.sum(metric_entry_vals, dim=-2) / torch.sum(
-            mask, dim=-2
+        mask_total = (
+            torch.sum(mask, dim=-2)
+            if _GRID_MASK_TOTAL is None
+            else _GRID_MASK_TOTAL
         )
+        metric_entry_vals = torch.sum(metric_entry_vals, dim=-2) / mask_total
         # (..., d_state)
     if sum_vars:  # Reduce vars second
         metric_entry_vals = torch.sum(
