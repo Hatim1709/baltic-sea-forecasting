@@ -19,6 +19,7 @@ Default: CPU/Gloo. Set NJORD_NWAY_BACKEND=nccl and NJORD_NWAY_COUNTS=1,2,3,4
 on an allocation with enough visible GPUs for the CUDA/NCCL version.
 """
 
+# Standard library
 import ast
 import copy
 import os
@@ -28,15 +29,18 @@ from datetime import timedelta
 from pathlib import Path
 from types import MethodType
 
+# Third-party
 import pytest
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
 if __package__:
+    # Local
     from . import test_graph_parallel as original
     from . import test_graph_parallel_nway as nway
 else:
+    # Third-party
     import test_graph_parallel as original
     import test_graph_parallel_nway as nway
 
@@ -204,6 +208,7 @@ def _check_one_layer(gp, case, device, mode):
 
 def _real_checkpoint_method():
     """The actual ARModel.unroll_ckpt_func, without importing datastores."""
+    # Third-party
     import torch.utils.checkpoint  # noqa: F401
 
     source = original.ROOT / "neural_lam/models/ar_model.py"
@@ -265,7 +270,30 @@ class _CollectiveCounter:
         dist.all_reduce = self._original
 
 
+class _HaloCounter:
+    """Count halo exchanges (forward and backward) while the block is active."""
+
+    def __init__(self, gp):
+        self.gp = gp
+
+    def __enter__(self):
+        self.count = 0
+        self._original = self.gp._exchange
+
+        def counting(*args, **kwargs):
+            self.count += 1
+            return self._original(*args, **kwargs)
+
+        self.gp._exchange = counting
+        return self
+
+    def __exit__(self, *error):
+        self.gp._exchange = self._original
+
+
 def _check_graph_efm(gp, device, checkpoint, mode):
+    """checkpoint: False, or the checkpoint granularity "step", "layer" or
+    "both". The serial reference always checkpoints whole steps."""
     torch.manual_seed(812)
     parallel, owners = original._graph_efm_fixture(device)
     parts = dist.get_world_size()
@@ -280,6 +308,9 @@ def _check_graph_efm(gp, device, checkpoint, mode):
             _real_checkpoint_method(), parallel
         )
     reference = copy.deepcopy(parallel)
+    if checkpoint:
+        reference.checkpoint_granularity = "step"
+        parallel.checkpoint_granularity = checkpoint
     original_parameters = list(parallel.parameters())
     counts = gp.install_graph_parallel(parallel, owners, mode=mode)
     if not counts or any(count == 0 for count in counts.values()):
@@ -335,7 +366,10 @@ def _check_graph_efm(gp, device, checkpoint, mode):
             actual_batch = gp.shard_batch(parallel, actual_batch)
             if actual_batch[0].shape[-2] != int(grid_owned.sum()):
                 raise AssertionError("Batch was not sliced to owned grid rows")
-        with _CollectiveCounter() as forward_collectives:
+        with (
+            _CollectiveCounter() as forward_collectives,
+            _HaloCounter(gp) as forward_halos,
+        ):
             actual_loss = parallel.training_step(actual_batch)
         actual_forward = list(actual_outputs)
         if len(actual_forward) != 6 or len(expected_forward) != 6:
@@ -359,8 +393,26 @@ def _check_graph_efm(gp, device, checkpoint, mode):
             "GraphEFM summed partial ELBO",
         )
         expected_loss.backward()
-        with _CollectiveCounter() as backward_collectives:
+        with (
+            _CollectiveCounter() as backward_collectives,
+            _HaloCounter(gp) as backward_halos,
+        ):
             actual_loss.backward()
+        # Backward runs one halo exchange per forward one; recomputing a
+        # checkpointed step repeats the step's forward exchanges, while
+        # per-layer checkpointing recomputes only behind the exchange.
+        repeats = 2 if checkpoint in ("step", "both") else 1
+        if backward_halos.count != repeats * forward_halos.count:
+            raise AssertionError(
+                f"Checkpoint {checkpoint}: {forward_halos.count} forward and "
+                f"{backward_halos.count} backward halo exchanges"
+            )
+        if checkpoint in ("layer", "both") and not all(
+            module.checkpoint_layer
+            for module in parallel.modules()
+            if hasattr(type(module), "checkpoint_layer")
+        ):
+            raise AssertionError("Graph layers were not checkpointed")
         if forward_collectives.count or backward_collectives.count:
             raise AssertionError(
                 "Owner-valid training step issued a collective: "
@@ -438,7 +490,8 @@ def _worker(rank, parts, rendezvous, backend):
         _check_guards(gp, device)
         for mode in ("owner_valid", "sharded"):
             _check_graph_efm(gp, device, checkpoint=False, mode=mode)
-            _check_graph_efm(gp, device, checkpoint=True, mode=mode)
+            for granularity in ("step", "layer", "both"):
+                _check_graph_efm(gp, device, checkpoint=granularity, mode=mode)
     finally:
         dist.destroy_process_group()
 
