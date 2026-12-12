@@ -227,6 +227,11 @@ class WeatherDataset(torch.utils.data.Dataset):
 
         # Set up for standardization
         # TODO: This will become part of ar_model.py soon!
+        # The means and standard deviations are computed here, once. Left
+        # as lazy (dask) arrays, every subtraction and division of a sample
+        # compares their lazy coordinates through dask again; on the 1
+        # degree sample data that took half of the time to load a sample
+        # (255 of 523 ms). The samples are the same byte for byte.
         self.standardize = standardize
         if standardize:
             self.ds_state_stats = (
@@ -235,8 +240,8 @@ class WeatherDataset(torch.utils.data.Dataset):
                 )
             )
 
-            self.da_state_mean = self.ds_state_stats.state_mean
-            self.da_state_std = self.ds_state_stats.state_std
+            self.da_state_mean = self.ds_state_stats.state_mean.compute()
+            self.da_state_std = self.ds_state_stats.state_std.compute()
 
             if self.density_channel is not None:
                 mean_ref = float(
@@ -253,24 +258,36 @@ class WeatherDataset(torch.utils.data.Dataset):
                         category="forcing"
                     )
                 )
-                self.da_forcing_mean = self.ds_forcing_stats.forcing_mean
-                self.da_forcing_std = self.ds_forcing_stats.forcing_std
+                self.da_forcing_mean = (
+                    self.ds_forcing_stats.forcing_mean.compute()
+                )
+                self.da_forcing_std = (
+                    self.ds_forcing_stats.forcing_std.compute()
+                )
 
             if self.da_boundary_forcing is not None:
                 sdb = self.statistics_datastore_boundary
                 self.ds_boundary_stats = sdb.get_standardization_dataarray(
                     category="forcing"
                 )
-                self.da_boundary_mean = self.ds_boundary_stats.forcing_mean
-                self.da_boundary_std = self.ds_boundary_stats.forcing_std
+                self.da_boundary_mean = (
+                    self.ds_boundary_stats.forcing_mean.compute()
+                )
+                self.da_boundary_std = (
+                    self.ds_boundary_stats.forcing_std.compute()
+                )
 
             if self.da_atmosphere_forcing is not None:
                 sda = self.statistics_datastore_atmosphere
                 self.ds_atmosphere_stats = sda.get_standardization_dataarray(
                     category="forcing"
                 )
-                self.da_atmosphere_mean = self.ds_atmosphere_stats.forcing_mean
-                self.da_atmosphere_std = self.ds_atmosphere_stats.forcing_std
+                self.da_atmosphere_mean = (
+                    self.ds_atmosphere_stats.forcing_mean.compute()
+                )
+                self.da_atmosphere_std = (
+                    self.ds_atmosphere_stats.forcing_std.compute()
+                )
 
     def __len__(self):
         if self.datastore.is_forecast:
