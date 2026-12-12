@@ -6,6 +6,7 @@ dask; that was half of the loading time on the 1 degree sample data.
 """
 
 # Third-party
+import numpy as np
 import pytest
 import torch
 
@@ -27,9 +28,25 @@ def lazy(variable):
     return getattr(variable, "chunks", None) is not None
 
 
+class Datastore(DummyDatastore):
+    """The dummy datastore with the masks the dataset asks for: every grid
+    node is part of the surface grid and none is land."""
+
+    def get_mask(self, surface, stacked, invert):
+        if surface:
+            return np.ones(self.num_grid_points, dtype=bool)
+        ocean = np.ones(
+            (self.num_grid_points, self.get_num_data_vars("state")),
+            dtype=bool,
+        )
+        return ~ocean if invert else ocean
+
+
 def make(datastore):
     return WeatherDataset(
         datastore=datastore,
+        datastore_boundary=None,
+        datastore_atmosphere=None,
         split="train",
         ar_steps=2,
         num_past_forcing_steps=1,
@@ -57,7 +74,9 @@ def with_lazy_statistics(datastore):
 
 
 def test_statistics_are_in_memory_also_from_a_lazy_store():
-    datastore = with_lazy_statistics(DummyDatastore(n_timesteps=10))
+    datastore = with_lazy_statistics(
+        Datastore(n_grid_points=100, n_timesteps=10)
+    )
     assert lazy(datastore.get_standardization_dataarray("state").state_mean)
     dataset = make(datastore)
     for name in STATISTICS:
@@ -67,7 +86,9 @@ def test_statistics_are_in_memory_also_from_a_lazy_store():
 
 
 def test_samples_equal_those_with_lazy_statistics():
-    dataset = make(with_lazy_statistics(DummyDatastore(n_timesteps=10)))
+    dataset = make(
+        with_lazy_statistics(Datastore(n_grid_points=100, n_timesteps=10))
+    )
     expected = [dataset[index] for index in range(len(dataset))]
     # as before the change: the statistics stay lazy
     for name in STATISTICS:
