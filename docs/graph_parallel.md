@@ -506,12 +506,14 @@ one GPU, so with TF32 the two differ from the first update:
 | 1 degree graph, 12 updates, 1 against 4 GPUs | Saved weights (relative L2) |
 | --- | --- |
 | piora6, V100 (job 102111) | 1.2e-8 |
-| piora1, A100, `high` (jobs 103798, 103799) | 2.9e-4 |
+| piora1, A100, `high` (jobs 103798, 103799, 103800) | 2.9e-4 |
+| piora1, A100, `highest` (job 103800) | 1.4e-8 |
 
 This is not an error of the graph-parallel modes: three versions of the
 code give the same weights bit for bit on the same node, and float64 runs
 agree to 3e-14 of the update. `--matmul_precision highest` computes the
-products in full float32 on every GPU. Use it, or `--precision 64`, for
+products in full float32 on every GPU; with it the A100 runs give the
+losses of the V100 runs digit for digit. Use it, or `--precision 64`, for
 equality checks through `train_model`; `train_graph_parallel.py` and the
 benchmark runner always use `highest`. With the collection log on, the
 setting is recorded per rank as `float32_matmul_precision`.
