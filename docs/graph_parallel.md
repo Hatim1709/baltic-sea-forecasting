@@ -493,8 +493,66 @@ time from batch start to batch end): one GPU 616 ms with `off` and 2431 ms
 with `on`; 4 GPUs sharded 935 ms with `on`. With `off` on 4 GPUs the
 update itself takes 365 ms, as in the benchmark, but the loop completes
 one only about every 620 ms: three ranks wait for the fourth to start the
-next update. The data loader with one worker per rank is suspected; this
-is not measured yet.
+next update. The cause is the data loader, see the next section.
+
+### Data loading has to keep up with the update
+
+Every rank loads its own batch, and an update begins when the last rank of
+the instance has its batch. A rank that still waits for data begins late,
+and its peers wait for it inside the update, at the first exchange. The
+record of `--garbage_collection log` shows this: every update carries
+`start_unix`, `end_unix` and `since_previous_ms`, the time since the
+previous update of the same rank ended.
+
+On the 1 degree sample data loading one sample took 560 ms, so a loader
+with one worker delivered a batch every 560 ms, against 365 ms for a
+sharded update on 4 GPUs. Piora job 103586, same workload as above,
+`--deterministic off`, median time from the end of one update to the end
+of the next within an epoch:
+
+| Workers per rank | 4 GPUs, sharded | One rank waits for its batch |
+| --- | --- | --- |
+| 1 | 602 to 695 ms | 230 to 280 ms per update |
+| 2 | 399 ms | no (14 to 16 ms between updates on every rank) |
+| 4 | 382 ms | no |
+| 8 | 389 ms | no |
+
+One GPU: 630 ms with 1 and with 4 workers. With deterministic mode on the
+update is slower than the loader and nothing waits.
+
+Half of the 560 ms was spent comparing coordinates: the standardisation
+statistics were lazy (dask) arrays, and every sample subtracts and divides
+by them. `WeatherDataset` now computes them once. The samples are the same
+byte for byte (60 tensors of the 10 training samples, job 103603), and a
+sample loads in 270 ms. After the change (job 103605):
+
+| Workers per rank | 4 GPUs, sharded | 1 GPU |
+| --- | --- | --- |
+| 1 | 381 ms | 630 ms |
+| 2 | 376 ms | |
+| 4 | 377 ms | 629 ms |
+
+That is a speed-up of 1.67 from one to four GPUs in the training command,
+against 1.70 for the update alone in the benchmark (606 and 357 ms). What
+remains between two updates is 12 to 15 ms per rank.
+
+What to keep in mind:
+
+- The workers of all ranks together must deliver more batches per second
+  than the instance computes. Leave `--num_workers` at its default of 4
+  unless the node is short of CPU cores; the jobs above that waited had set
+  it to 1. Loading time grows with the grid, the update time falls with the
+  number of GPUs, and neither has been measured at 0.25 degree.
+- At the start of every epoch the loader begins anew, and the first batch
+  arrives after about one loading time (480 ms; 720 to 820 ms before the
+  change). The ranks receive it at different times, so the first update of
+  an epoch takes 450 to 600 ms on 4 GPUs. With epochs of 5 or 10 updates,
+  as in these checks, that is visible in the mean; in a real epoch it is
+  not.
+- Worker processes start one after the other, about 5 s each, once per
+  run.
+- Every rank draws its own run number, so the records of the ranks lie in
+  different folders under `saved_models/`.
 
 ## Results and subsequent experiments
 
