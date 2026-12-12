@@ -355,6 +355,54 @@ def build_parser():
         help="Alpha parameter for the Almost Fair CRPS (default: 0.95)",
     )
     parser.add_argument(
+        "--graph_parallel_gpus",
+        type=int,
+        default=0,
+        help="Train every batch on this many GPUs with the graph split "
+        "over them (one graph-parallel instance). The launch then holds "
+        "devices * num_nodes / graph_parallel_gpus instances, each with its "
+        "own batch. Needs --graph_parallel_plan (default: 0, off)",
+    )
+    parser.add_argument(
+        "--graph_parallel_plan",
+        type=str,
+        default=None,
+        help="Directory or file of the owner plan (owners.pt) with "
+        "graph_parallel_gpus parts",
+    )
+    parser.add_argument(
+        "--graph_parallel_mode",
+        type=str,
+        default="sharded",
+        choices=["sharded", "owner_valid"],
+        help="Graph-parallel runtime mode (default: sharded)",
+    )
+    parser.add_argument(
+        "--deterministic",
+        type=str,
+        default="on",
+        choices=["on", "off"],
+        help="on: the trainer enables torch.use_deterministic_algorithms, "
+        "so that a repeat with the same seed on the same number of GPUs "
+        "gives identical numbers; sums over graph edges and their "
+        "gradients then run as a sorted accumulation on the GPU, which "
+        "made an update 4 times longer on one A100 at hidden_dim 1024. "
+        "off: the faster default algorithms; repeats differ in the last "
+        "bits (default: on)",
+    )
+    parser.add_argument(
+        "--garbage_collection",
+        type=str,
+        default="default",
+        choices=["default", "log", "freeze", "off"],
+        help="Diagnosis of the Python garbage collector during training. "
+        "log: record every collection per update in "
+        "saved_models/<run>/garbage-collection-rank<r>.json; freeze: as "
+        "log, after gc.freeze() when fitting starts; off: as freeze, with "
+        "the collector switched off while fitting. All three synchronise "
+        "the GPU around every update (default: default, nothing changes)",
+    )
+    parser.add_argument(
         "--train_distr_crps",
         action="store_true",
         help="Run training using CRPS-loss distributed across multiple GPUs"
@@ -958,6 +1006,7 @@ def main(input_args=None):
         density_channel=getattr(config.training, "density_channel", None),
         train_distr_crps=args.train_distr_crps,
         seed=args.seed,
+        ranks_per_instance=args.graph_parallel_gpus,
     )
 
     # Instantiate model + trainer
@@ -1010,6 +1059,48 @@ def main(input_args=None):
 
     # Callbacks for saving model checkpoint
     callbacks = []
+    if args.graph_parallel_gpus:
+        if args.graph_parallel_gpus < 0 or not args.graph_parallel_plan:
+            raise ValueError(
+                "--graph_parallel_gpus needs a positive count and "
+                "--graph_parallel_plan"
+            )
+        if args.train_distr_crps or args.eval:
+            raise ValueError(
+                "--graph_parallel_gpus supports training (with validation) "
+                "only, and not --train_distr_crps"
+            )
+        # Imported here: the module needs the distributed runtime only
+        # First-party
+        from neural_lam.graph_parallel_training import (
+            GraphParallelInstances,
+            InstanceStrategy,
+        )
+
+        callbacks.append(
+            GraphParallelInstances(
+                plan=args.graph_parallel_plan,
+                graph_dir=datastore.root_path / "graphs" / args.graph,
+                ranks_per_instance=args.graph_parallel_gpus,
+                mode=args.graph_parallel_mode,
+                seed=args.seed,
+            )
+        )
+    if args.garbage_collection != "default":
+        # After GraphParallelInstances: callbacks run in this order, so the
+        # runtime's tables exist when the recorder starts (and freezes)
+        # First-party
+        from neural_lam.collection_log import (
+            CollectionRecorder,
+            lightning_callback,
+        )
+
+        callbacks.append(
+            lightning_callback(
+                CollectionRecorder(args.garbage_collection),
+                f"saved_models/{run_name}",
+            )
+        )
     callbacks.append(
         pl.callbacks.ModelCheckpoint(
             dirpath=f"saved_models/{run_name}",
@@ -1054,9 +1145,13 @@ def main(input_args=None):
         cbs = list(callbacks)
         if extra_callbacks:
             cbs.extend(extra_callbacks)
+        if args.graph_parallel_gpus:
+            # The ddp launch without DistributedDataParallel: gradients are
+            # reduced by the GraphParallelInstances callback
+            strategy = InstanceStrategy()
         return pl.Trainer(
             max_epochs=max_epochs,
-            deterministic=True,
+            deterministic=args.deterministic == "on",
             strategy=strategy,
             accelerator=device_name,
             num_nodes=args.num_nodes,
@@ -1072,7 +1167,9 @@ def main(input_args=None):
             limit_val_batches=_limit_batches(args.limit_val_batches),
             limit_test_batches=_limit_batches(args.limit_test_batches),
             num_sanity_val_steps=args.num_sanity_val_steps,
-            use_distributed_sampler=not args.train_distr_crps,
+            use_distributed_sampler=not (
+                args.train_distr_crps or args.graph_parallel_gpus
+            ),
         )
 
     def _run_phase(

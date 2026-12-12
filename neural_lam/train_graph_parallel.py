@@ -1,4 +1,4 @@
-"""Two-rank GraphEFM training through receiver-owned interaction layers.
+"""N-rank GraphEFM training through receiver-owned interaction layers.
 
 This experimental bridge keeps the original GraphEFM training computation and
 global tensor interfaces. Local interaction computation and halo exchange are
@@ -19,7 +19,7 @@ import time
 from datetime import timedelta
 from itertools import chain
 from pathlib import Path
-from types import MethodType
+from types import MethodType, SimpleNamespace
 
 # Third-party
 import numpy as np
@@ -28,7 +28,16 @@ import torch.distributed as dist
 
 # Local
 from .config import load_config_and_datastores
-from .graph_parallel import install_graph_parallel, sum_parameter_gradients
+from .graph_parallel import (
+    MODES,
+    gather_owned,
+    install_graph_parallel,
+    shard_batch,
+    sum_over_ranks,
+    sum_parameter_gradients,
+    validation_step,
+    validation_summary,
+)
 from .models.graph_efm import GraphEFM
 from .partition_owners import graph_fingerprint, load_owners
 from .train_model import build_parser
@@ -83,6 +92,21 @@ def parse_args(argv=None):
     parser.add_argument("--gp-rtol", type=float, default=1e-4)
     parser.add_argument("--gp-atol", type=float, default=1e-5)
     parser.add_argument(
+        "--gp-mode",
+        choices=MODES,
+        default="assembled",
+        help="assembled: all-reduce every layer output; owner_valid: no "
+        "assembly, owned rows are valid; sharded: ranks store owned rows only",
+    )
+    parser.add_argument(
+        "--gp-val-batches",
+        type=int,
+        default=0,
+        help="Validation batches to evaluate before training (owner_valid "
+        "and sharded modes); compared against the serial validation step "
+        "unless the first-step check is skipped",
+    )
+    parser.add_argument(
         "--gp-skip-first-step-check",
         action="store_true",
         help="Skip serial equivalence only after a small run "
@@ -102,6 +126,13 @@ def parse_args(argv=None):
         parser.error("num_workers must be nonnegative; cpu threads positive")
     if args.gp_timeout_seconds < 1:
         parser.error("gp-timeout-seconds must be positive")
+    if args.gp_val_batches < 0 or (
+        args.gp_val_batches and args.gp_mode == "assembled"
+    ):
+        parser.error(
+            "gp-val-batches must be nonnegative and needs the owner_valid "
+            "or sharded mode"
+        )
     if args.limit_train_batches is not None and args.limit_train_batches <= 0:
         parser.error("limit_train_batches must be positive when supplied")
     if args.grad_checkpointing or args.ar_steps_train != 1:
@@ -109,8 +140,13 @@ def parse_args(argv=None):
             "this initial runner supports one forecast step with "
             "gradient checkpointing disabled"
         )
-    if args.crps_weight != 0 or args.train_distr_crps:
-        parser.error("CRPS and data-parallel/paired samplers are not supported")
+    if args.train_distr_crps or (
+        args.crps_weight != 0 and args.gp_mode == "assembled"
+    ):
+        parser.error(
+            "data-parallel/paired samplers are not supported; the CRPS "
+            "objective needs the owner_valid or sharded mode"
+        )
     if args.eval or args.load or args.restore_opt:
         parser.error("evaluation and checkpoint restoration are not supported")
     if args.optimizer != "adamw" or str(args.precision) not in (
@@ -273,6 +309,131 @@ def _reference_step(model, batch):
     return result
 
 
+def _validation_batches(loader, count, device):
+    """The first ``count`` validation batches, in dataset order."""
+    dataset = getattr(loader, "validation_dataset", None)
+    if dataset is None or len(dataset) == 0:
+        raise RuntimeError("The configured validation dataset is empty")
+    batches = []
+    for cpu_batch in torch.utils.data.DataLoader(
+        dataset, batch_size=loader.batch_size, shuffle=False, num_workers=0
+    ):
+        _same_on_all_ranks(
+            _digest(cpu_batch), f"validation batch {len(batches)}"
+        )
+        batches.append(_move_batch(cpu_batch, device))
+        if len(batches) == count:
+            break
+    return batches
+
+
+def _reference_validation(model, batches):
+    """The model's own validation step on a disposable serial copy."""
+    memo = {
+        id(value): value
+        for name, value in model.__dict__.items()
+        if "datastore" in name and value is not None
+    }
+    reference = copy.deepcopy(model, memo).eval()
+    reference.trainer = SimpleNamespace(
+        is_global_zero=True, sanity_checking=False, current_epoch=0
+    )
+    logged = []
+    for index, batch in enumerate(batches):
+        values = {}
+        reference.log_dict = lambda dictionary, _values=values, **_: (
+            _values.update(dictionary)
+        )
+        with torch.no_grad():
+            reference.validation_step(batch, index)
+        logged.append({k: v.detach().cpu() for k, v in values.items()})
+    result = {
+        "logged": logged,
+        "metrics": {
+            name: torch.cat(values, dim=0).mean(dim=0).cpu()
+            for name, values in reference.val_metrics.items()
+            if values
+        },
+    }
+    del reference
+    gc.collect()
+    return result
+
+
+def _run_validation(model, batches, reference, args, device):
+    """Graph-parallel validation; compared with the serial copy if given."""
+    model.eval()
+    logged = []
+    times = []
+    for index, batch in enumerate(batches):
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        dist.barrier()
+        start = time.perf_counter()
+        values = validation_step(model, batch, index)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        times.append(1000 * (time.perf_counter() - start))
+        logged.append({k: v.detach().cpu() for k, v in values.items()})
+    summary = {k: v.cpu() for k, v in validation_summary(model).items()}
+    model.train()
+    report = {
+        "batches": len(batches),
+        "step_ms_per_rank": _gather(times),
+        "logged": [{k: float(v) for k, v in row.items()} for row in logged],
+        "metric_shapes": {k: list(v.shape) for k, v in summary.items()},
+        "verified": reference is not None,
+    }
+    if reference is None:
+        return report
+    errors = {}
+    failure = None
+
+    def close(label, actual, expected):
+        scale = float(expected.abs().max()) if expected.numel() else 0.0
+        errors[label] = (
+            float((actual - expected).abs().max()) / scale if scale else 0.0
+        )
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=args.gp_rtol,
+            atol=args.gp_atol,
+            msg=lambda message: f"{label}\n{message}",
+        )
+
+    try:
+        if len(logged) != len(reference["logged"]) or set(summary) != set(
+            reference["metrics"]
+        ):
+            raise AssertionError("different validation batches or metrics")
+        for index, (actual, expected) in enumerate(
+            zip(logged, reference["logged"])
+        ):
+            if set(actual) != set(expected):
+                raise AssertionError("different logged validation values")
+            for name in sorted(expected):
+                close(f"batch {index} {name}", actual[name], expected[name])
+        for name in sorted(summary):
+            close(f"metric {name}", summary[name], reference["metrics"][name])
+    except (AssertionError, RuntimeError) as exc:
+        failure = str(exc)
+    failures = _gather(failure)
+    if any(failures):
+        raise RuntimeError("Validation equivalence failed: " + repr(failures))
+    report.update(
+        passed=True,
+        rtol=args.gp_rtol,
+        atol=args.gp_atol,
+        compared_values=len(errors),
+        max_error_relative_to_largest_entry=max(errors.values(), default=0.0),
+        reference_logged=[
+            {k: float(v) for k, v in row.items()} for row in reference["logged"]
+        ],
+    )
+    return report
+
+
 def _compare_gradient(actual, expected, rtol, atol, label="gradient"):
     """Check tensor-scaled bounds, allowing float32 sum cancellation.
 
@@ -323,9 +484,69 @@ def _compare_gradient(actual, expected, rtol, atol, label="gradient"):
     }
 
 
+def _compare_update(
+    actual,
+    expected,
+    actual_gradient,
+    expected_gradient,
+    rtol,
+    atol,
+    label="update",
+    epsilon=1e-8,
+):
+    """Pointwise comparison of parameters after the first AdamW update.
+
+    AdamW divides every gradient element by its own magnitude: the first
+    update moves a weight by the learning rate times ``g / (|g| + eps)``,
+    which is the sign of ``g`` unless ``|g|`` is near ``eps``. An element
+    whose gradient is at the rounding level of its tensor, which
+    ``_compare_gradient`` accepts, can therefore have the opposite sign or
+    be exactly zero in the other run, and its update then differs by up to
+    twice the learning rate. A mismatching element is accepted only in that
+    case (gradient signs differ, or a gradient within 1000 ``eps`` of zero)
+    and is counted; every other mismatch fails.
+    """
+    actual = actual.detach().cpu()
+    expected = expected.detach().cpu()
+    if actual.shape != expected.shape or actual.dtype != expected.dtype:
+        raise AssertionError(f"{label}: shape or dtype differs")
+    delta = (actual.double() - expected.double()).abs()
+    mismatch = ~torch.isclose(actual, expected, rtol=rtol, atol=atol)
+    count = int(mismatch.sum())
+    if count:
+        if actual_gradient is None or expected_gradient is None:
+            raise AssertionError(f"{label}: updated without a gradient")
+        here = actual_gradient.detach().cpu().double()
+        serial = expected_gradient.detach().cpu().double()
+        sensitive = (torch.sign(here) != torch.sign(serial)) | (
+            torch.minimum(here.abs(), serial.abs()) < 1000 * epsilon
+        )
+        unexplained = mismatch & ~sensitive
+        if unexplained.any():
+            worst = int(torch.where(unexplained, delta, -1.0).argmax())
+            raise AssertionError(
+                f"{label}: {int(unexplained.sum())} of {actual.numel()} "
+                "updated elements differ although their gradients have the "
+                "same sign; largest difference "
+                f"{float(delta.reshape(-1)[worst])!r} "
+                f"with gradients {float(here.reshape(-1)[worst])!r} here and "
+                f"{float(serial.reshape(-1)[worst])!r} serial"
+            )
+    return {
+        "max_absolute_error": (
+            float(delta[~mismatch].max()) if (~mismatch).any() else 0.0
+        ),
+        "sign_sensitive_elements": count,
+        "largest_sign_sensitive_difference": (
+            float(delta[mismatch].max()) if count else 0.0
+        ),
+    }
+
+
 def _check_reference(reference, loss, predictions, named_parameters, args):
     """Run the same check on every rank, then fail collectively."""
     errors = {}
+    sign_sensitive = {"elements": 0, "largest_difference": 0.0}
     gradient_errors = {}
     failure = None
 
@@ -363,7 +584,21 @@ def _check_reference(reference, loss, predictions, named_parameters, args):
             )
             if statistics is not None:
                 gradient_errors[name] = statistics
-            close(f"optimizer.{name}", parameter, reference["parameters"][name])
+            statistics = _compare_update(
+                parameter,
+                reference["parameters"][name],
+                actual,
+                expected,
+                args.gp_rtol,
+                args.gp_atol,
+                f"optimizer.{name}",
+            )
+            errors[f"optimizer.{name}"] = statistics["max_absolute_error"]
+            sign_sensitive["elements"] += statistics["sign_sensitive_elements"]
+            sign_sensitive["largest_difference"] = max(
+                sign_sensitive["largest_difference"],
+                statistics["largest_sign_sensitive_difference"],
+            )
     except (AssertionError, RuntimeError) as exc:
         failure = str(exc)
     failures = _gather(failure)
@@ -403,6 +638,14 @@ def _check_reference(reference, loss, predictions, named_parameters, args):
                 row["elements"] for row in gradient_errors.values()
             ),
             "per_tensor": gradient_errors,
+        },
+        "update_comparison": {
+            "criterion": "pointwise, except elements whose first gradients "
+            "differ in sign or are within 1000 eps of zero",
+            "sign_sensitive_elements": sign_sensitive["elements"],
+            "largest_sign_sensitive_difference": sign_sensitive[
+                "largest_difference"
+            ],
         },
         "checked": "loss, predictions, parameter gradients, AdamW update",
     }
@@ -473,22 +716,45 @@ def _build_data_and_model(args):
         statistics_datastore_atmosphere=stats_atmosphere,
     )
     model.log_dict = MethodType(_capture_log_dict, model)
+    # For --gp-val-batches; kept on the loader so that callers of this
+    # function keep receiving three values.
+    loader.validation_dataset = module.val_dataset
     return model, loader, Path(datastore.root_path) / "graphs" / args.graph
+
+
+def _launch_geometry(environ=None):
+    """Validate torchrun ranks without assuming a particular GPU count."""
+    environ = os.environ if environ is None else environ
+    try:
+        size, rank, local_rank = (
+            int(environ[key]) for key in ("WORLD_SIZE", "RANK", "LOCAL_RANK")
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(
+            "Launch with torchrun --nproc-per-node=K; integer WORLD_SIZE, "
+            "RANK and LOCAL_RANK are required"
+        ) from error
+    if size < 1 or not 0 <= rank < size or local_rank < 0:
+        raise RuntimeError("Invalid torchrun world size or rank")
+    return size, rank, local_rank
 
 
 def main(argv=None):
     args = parse_args(argv)
-    if int(os.environ.get("WORLD_SIZE", "1")) != 2:
-        raise RuntimeError(
-            "Launch exactly two graph ranks with torchrun --nproc-per-node=2"
-        )
-    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    _, _, local_rank = _launch_geometry()
+    # CUBLAS_WORKSPACE_CONFIG is deliberately not set here: PyTorch needs it
+    # only under torch.use_deterministic_algorithms(True), which this runner
+    # does not enable, and ":4096:8" adds about 80 microseconds of host time
+    # to every GPU matrix product (measured on A100, torch 2.6.0+cu124).
     use_cuda = args.gp_device == "cuda" or (
         args.gp_device == "auto" and torch.cuda.is_available()
     )
     if use_cuda and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but unavailable")
-    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    if use_cuda and local_rank >= torch.cuda.device_count():
+        raise RuntimeError(
+            f"LOCAL_RANK={local_rank} exceeds the visible CUDA devices"
+        )
     device = (
         torch.device("cuda", local_rank) if use_cuda else torch.device("cpu")
     )
@@ -527,7 +793,9 @@ def _run(args, device):
     model, loader, graph_dir = _build_data_and_model(args)
     if len(loader) == 0:
         raise RuntimeError("The configured training dataset is empty")
-    owners = load_owners(args.partition_dir, graph_dir)
+    owners = load_owners(
+        args.partition_dir, graph_dir, expected_partitions=dist.get_world_size()
+    )
     if model.num_total_grid_nodes != model.num_grid_nodes:
         raise ValueError(
             "The initial owner schema requires identical "
@@ -562,7 +830,35 @@ def _run(args, device):
         _set_rng_state(initial_rng, device)
         if device.type == "cuda":
             torch.cuda.empty_cache()
-    installed = install_graph_parallel(model, owners)
+    validation = validation_batches = validation_reference = None
+    if args.gp_val_batches:
+        validation_batches = _validation_batches(
+            loader, args.gp_val_batches, device
+        )
+        # Serial and graph-parallel validation start from this state, and
+        # training afterwards starts from it as if no validation had run.
+        validation_rng = _sync_rng(device)
+        if not args.gp_skip_first_step_check:
+            validation_reference = _reference_validation(
+                model, validation_batches
+            )
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+    installed = install_graph_parallel(model, owners, mode=args.gp_mode)
+    if validation_batches:
+        _set_rng_state(validation_rng, device)
+        validation = _run_validation(
+            model, validation_batches, validation_reference, args, device
+        )
+        _set_rng_state(validation_rng, device)
+        del validation_batches, validation_reference
+        if rank == 0:
+            print(
+                "Validation: "
+                + json.dumps({k: v for k, v in validation.items()}),
+                flush=True,
+            )
+    partial_loss = args.gp_mode != "assembled"
     if {id(p) for _, p in named_parameters} != {
         id(p) for p in model.parameters()
     }:
@@ -580,8 +876,15 @@ def _run(args, device):
     step = 0
     if rank == 0:
         print(
-            "Experimental graph-parallel boundary bridge: "
-            "full boundary representations remain replicated.",
+            {
+                "assembled": "Experimental graph-parallel boundary bridge: "
+                "full boundary representations remain replicated.",
+                "owner_valid": "Experimental owner-valid graph parallelism: "
+                "no assembly collectives; rows outside a rank's partition "
+                "are undefined.",
+                "sharded": "Experimental sharded graph parallelism: each "
+                "rank stores and processes only the rows it owns.",
+            }[args.gp_mode],
             flush=True,
         )
         print(f"Installed relation/operator counts: {installed}", flush=True)
@@ -615,6 +918,8 @@ def _run(args, device):
                 # Continue the original iterator after the checked first
                 # example; do not reshuffle or discard a second first batch.
                 _same_on_all_ranks(_digest(batch), "checked first device batch")
+            if args.gp_mode == "sharded":
+                batch = shard_batch(model, batch)
             _sync_rng(device)
             optimizer.zero_grad(set_to_none=True)
             if device.type == "cuda":
@@ -626,12 +931,31 @@ def _run(args, device):
             loss, predictions = _step_loss(
                 model, batch, capture_predictions=checking
             )
-            (loss / dist.get_world_size()).backward()
+            if partial_loss:
+                # This rank's part of the objective: sum_r L_r = L
+                loss.backward()
+            else:
+                (loss / dist.get_world_size()).backward()
             sum_parameter_gradients(model)
             optimizer.step()
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             elapsed_ms = 1000 * (time.perf_counter() - start)
+            if partial_loss:
+                # Outside the timed region: global loss and predictions
+                loss = sum_over_ranks(loss)
+                if predictions is not None:
+                    predictions = [
+                        tuple(
+                            (
+                                gather_owned(x.to(device), owners["grid"]).cpu()
+                                if isinstance(x, torch.Tensor) and x.ndim >= 2
+                                else x
+                            )
+                            for x in item
+                        )
+                        for item in predictions
+                    ]
             if reference is not None:
                 verification = _check_reference(
                     reference, loss, predictions, named_parameters, args
@@ -690,6 +1014,7 @@ def _run(args, device):
     report = {
         "schema_version": 1,
         "scope": "global_boundary_bridge",
+        "mode": args.gp_mode,
         "model": "graph_efm",
         "world_size": dist.get_world_size(),
         "backend": dist.get_backend(),
@@ -718,10 +1043,15 @@ def _run(args, device):
         "arguments": vars(args),
         "installed": installed,
         "verification": verification,
+        "validation": validation,
         "steps": records,
         "limitations": (
-            "Boundary tensors/embedders remain replicated; smoke records "
-            "are not a warmed-up scaling benchmark."
+            (
+                "Boundary tensors/embedders remain replicated; "
+                if args.gp_mode != "sharded"
+                else "Parameters and the full batch remain replicated; "
+            )
+            + "smoke records are not a warmed-up scaling benchmark."
         ),
     }
     if rank == 0:

@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-def _worker(rank, args, store_path, diagnostic_float64):
+def _worker(rank, args, store_path, diagnostic_float64, parts):
     # Local imports keep this harness separate from the lightweight fixtures.
     # Third-party
     from graph_parallel_file_backend import register_file_test_backend
@@ -38,7 +38,7 @@ def _worker(rank, args, store_path, diagnostic_float64):
         "filetest",
         init_method=f"file://{store_path}",
         rank=rank,
-        world_size=2,
+        world_size=parts,
         timeout=timedelta(seconds=args.gp_timeout_seconds),
     )
     if diagnostic_float64:
@@ -85,8 +85,11 @@ def main():
 
     diagnostic_parser = ArgumentParser(add_help=False, allow_abbrev=False)
     diagnostic_parser.add_argument("--diagnostic-float64", action="store_true")
+    diagnostic_parser.add_argument("--diagnostic-ranks", type=int, default=2)
     diagnostic, remaining = diagnostic_parser.parse_known_args()
     args = parse_args(remaining)
+    if diagnostic.diagnostic_ranks < 1:
+        raise ValueError("diagnostic-ranks must be positive")
     if os.environ.get("NJORD_TEST_BACKEND") != "filetest":
         raise RuntimeError(
             "Explicitly set NJORD_TEST_BACKEND=filetest for this test harness"
@@ -106,8 +109,9 @@ def main():
                 args,
                 str(Path(directory) / "store"),
                 diagnostic.diagnostic_float64,
+                diagnostic.diagnostic_ranks,
             ),
-            nprocs=2,
+            nprocs=diagnostic.diagnostic_ranks,
             join=True,
         )
 

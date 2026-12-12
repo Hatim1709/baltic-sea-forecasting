@@ -116,6 +116,57 @@ class OwnerArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "namespaces"):
             PARTITION.load_owners(path, self.root)
 
+    def test_nway_schema_round_trip_and_execution_count_guard(self):
+        counts, _ = PARTITION.read_topology(self.root)
+        for parts in (1, 2, 3, 4):
+            owners = {
+                name: torch.arange(count) % parts
+                for name, count in counts.items()
+            }
+            plan = {
+                "schema_version": 2 if parts == 2 else 3,
+                "partition_count": parts,
+                "graph_fingerprint": PARTITION.graph_fingerprint(self.root),
+                "node_owner": owners,
+            }
+            path = self.root / "owners.pt"
+            torch.save(plan, path)
+            loaded = PARTITION.load_owners(
+                path, self.root, expected_partitions=parts
+            )
+            for name, value in owners.items():
+                self.assertTrue(torch.equal(loaded[name], value))
+            with self.assertRaisesRegex(ValueError, "execution has"):
+                PARTITION.load_owners(
+                    path, self.root, expected_partitions=parts + 1
+                )
+            plan["node_owner"]["grid"][0] = parts
+            torch.save(plan, path)
+            with self.assertRaisesRegex(ValueError, "owners in"):
+                PARTITION.load_owners(path, self.root)
+
+    def test_reject_malformed_partition_counts_and_schema(self):
+        counts, relations = PARTITION.read_topology(self.root)
+        base = {
+            "schema_version": 3,
+            "partition_count": 3,
+            "graph_fingerprint": PARTITION.graph_fingerprint(self.root),
+            "node_owner": PARTITION.extend_owners(
+                counts, relations, self.mesh0
+            ),
+        }
+        path = self.root / "owners.pt"
+        for key, value in (
+            ("partition_count", 0),
+            ("partition_count", True),
+            ("partition_count", 3.0),
+            ("schema_version", 2),
+            ("schema_version", 99),
+        ):
+            torch.save({**base, key: value}, path)
+            with self.assertRaises(ValueError):
+                PARTITION.load_owners(path, self.root)
+
     def test_standalone_cli_round_trip_without_optional_partitioner(self):
         output = self.root / "generated"
         subprocess.run(

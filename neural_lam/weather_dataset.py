@@ -227,6 +227,11 @@ class WeatherDataset(torch.utils.data.Dataset):
 
         # Set up for standardization
         # TODO: This will become part of ar_model.py soon!
+        # The means and standard deviations are computed here, once. Left
+        # as lazy (dask) arrays, every subtraction and division of a sample
+        # compares their lazy coordinates through dask again; on the 1
+        # degree sample data that took half of the time to load a sample
+        # (255 of 523 ms). The samples are the same byte for byte.
         self.standardize = standardize
         if standardize:
             self.ds_state_stats = (
@@ -235,8 +240,8 @@ class WeatherDataset(torch.utils.data.Dataset):
                 )
             )
 
-            self.da_state_mean = self.ds_state_stats.state_mean
-            self.da_state_std = self.ds_state_stats.state_std
+            self.da_state_mean = self.ds_state_stats.state_mean.compute()
+            self.da_state_std = self.ds_state_stats.state_std.compute()
 
             if self.density_channel is not None:
                 mean_ref = float(
@@ -253,24 +258,36 @@ class WeatherDataset(torch.utils.data.Dataset):
                         category="forcing"
                     )
                 )
-                self.da_forcing_mean = self.ds_forcing_stats.forcing_mean
-                self.da_forcing_std = self.ds_forcing_stats.forcing_std
+                self.da_forcing_mean = (
+                    self.ds_forcing_stats.forcing_mean.compute()
+                )
+                self.da_forcing_std = (
+                    self.ds_forcing_stats.forcing_std.compute()
+                )
 
             if self.da_boundary_forcing is not None:
                 sdb = self.statistics_datastore_boundary
                 self.ds_boundary_stats = sdb.get_standardization_dataarray(
                     category="forcing"
                 )
-                self.da_boundary_mean = self.ds_boundary_stats.forcing_mean
-                self.da_boundary_std = self.ds_boundary_stats.forcing_std
+                self.da_boundary_mean = (
+                    self.ds_boundary_stats.forcing_mean.compute()
+                )
+                self.da_boundary_std = (
+                    self.ds_boundary_stats.forcing_std.compute()
+                )
 
             if self.da_atmosphere_forcing is not None:
                 sda = self.statistics_datastore_atmosphere
                 self.ds_atmosphere_stats = sda.get_standardization_dataarray(
                     category="forcing"
                 )
-                self.da_atmosphere_mean = self.ds_atmosphere_stats.forcing_mean
-                self.da_atmosphere_std = self.ds_atmosphere_stats.forcing_std
+                self.da_atmosphere_mean = (
+                    self.ds_atmosphere_stats.forcing_mean.compute()
+                )
+                self.da_atmosphere_std = (
+                    self.ds_atmosphere_stats.forcing_std.compute()
+                )
 
     def __len__(self):
         if self.datastore.is_forecast:
@@ -491,7 +508,7 @@ class WeatherDataset(torch.utils.data.Dataset):
                 da_list.append(da_sliced)
 
             # Concatenate the list of DataArrays along the 'time' dimension
-            da_concat = xr.concat(da_list, dim="time")
+            da_concat = self._concat_steps(da_list)
 
         else:
             # For analysis data, we slice the time dimension directly. The
@@ -542,9 +559,24 @@ class WeatherDataset(torch.utils.data.Dataset):
                 da_list.append(da_sliced)
 
             # Concatenate the list of DataArrays along the 'time' dimension
-            da_concat = xr.concat(da_list, dim="time")
+            da_concat = self._concat_steps(da_list)
 
         return da_concat
+
+    @staticmethod
+    def _concat_steps(da_list):
+        """Concatenate the windows of the forecast steps along 'time'.
+
+        All entries are slices of one array, so every coordinate without
+        the 'time' dimension is the same in all of them and is taken from
+        the first. By default `xr.concat` compares them instead, and for
+        the grid's multi-index that builds the tuple of every grid node:
+        1.4 of 3.1 s per sample on the 0.25 degree grid, 140 of 275 ms at
+        1 degree. The result is identical, coordinates included.
+        """
+        return xr.concat(
+            da_list, dim="time", coords="minimal", compat="override"
+        )
 
     def _process_windowed_data(
         self,
@@ -1115,6 +1147,7 @@ class WeatherDataModule(pl.LightningDataModule):
         statistics_datastore_atmosphere: BaseDatastore = None,
         train_distr_crps=False,
         seed=0,
+        ranks_per_instance=0,
     ):
         super().__init__()
         self._datastore = datastore
@@ -1144,6 +1177,9 @@ class WeatherDataModule(pl.LightningDataModule):
         self.val_dataset = None
         self.test_dataset = None
         self.train_distr_crps = train_distr_crps
+        # Graph-parallel instances (--graph_parallel_gpus): the ranks of an
+        # instance must load the same sample, other instances another one
+        self.ranks_per_instance = ranks_per_instance
         # Seed of the paired (train_distr_crps) training sampler shuffle
         self.seed = seed
         if num_workers > 0:
@@ -1233,6 +1269,13 @@ class WeatherDataModule(pl.LightningDataModule):
         Determine sampler to use (samples indices from dataset for each rank)
         based on if train_distr_crps is set or not.
         """
+        if self.ranks_per_instance:
+            return PairedDistributedSampler(
+                dataset,
+                pair_size=self.ranks_per_instance,
+                shuffle=shuffle,
+                seed=self.seed,
+            )
         if self.train_distr_crps:
             return PairedDistributedSampler(
                 dataset, shuffle=shuffle, seed=self.seed
@@ -1248,6 +1291,9 @@ class WeatherDataModule(pl.LightningDataModule):
         partitioning across ranks as Lightning does (DistributedSampler
         without shuffling).
         """
+        if self.ranks_per_instance:
+            # One sample per instance, the same on all its ranks
+            return self._make_sampler(dataset, shuffle=False)
         if (
             self.train_distr_crps
             and torch.distributed.is_available()
@@ -1258,14 +1304,15 @@ class WeatherDataModule(pl.LightningDataModule):
 
     def train_dataloader(self):
         """Load train dataset."""
+        sampler = self._make_sampler(self.train_dataset, shuffle=True)
         return torch.utils.data.DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
-            shuffle=None if self.train_distr_crps else True,
+            shuffle=None if sampler is not None else True,
             multiprocessing_context=self.multiprocessing_context,
             persistent_workers=True,
-            sampler=self._make_sampler(self.train_dataset, shuffle=True),
+            sampler=sampler,
         )
 
     def val_dataloader(self):
