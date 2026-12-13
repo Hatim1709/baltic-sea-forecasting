@@ -437,6 +437,70 @@ last two agree to 1.9e-8). One run with BF16, two forecast steps and the
 CRPS term on 2 x 2 GPUs completed. Not checked: the multi-phase schedulers,
 more than one node, the 0.25 degree data, a full training run.
 
+### AdamW state split over the launch (`--optimizer_sharding zero1`)
+
+Every rank of a launch holds the same weights, gradients and AdamW moments:
+16 bytes per parameter, which more GPUs do not reduce. `--optimizer_sharding
+zero1` (ZeRO stage 1, `neural_lam/sharded_adamw.py`) keeps 1/N of the two
+moments on each of the N GPUs: 8 + 8/N bytes per parameter instead of 16.
+
+`ShardedAdamW` replaces the gradient all-reduce by its two halves. The
+parameters are packed into flat buckets of 64 MiB, as in
+`sum_parameter_gradients`, and each bucket is padded to a multiple of N. A
+reduce-scatter gives rank r the summed gradient of the r-th slice of every
+bucket (times `1/G` for G instances). Rank r runs AdamW on that slice, then
+an all-gather gives every rank the updated weights. The bytes sent equal
+those of today's all-reduce. The slice may cut a tensor anywhere, which is
+exact for AdamW because its update is elementwise. The update calls the
+function `torch.optim.AdamW.step` calls (`torch.optim.adamw.adamw`), so each
+element sees the same arithmetic.
+
+- `GraphParallelInstances` sets the scale `1/G` and no longer sums the
+  gradients itself. After the step no rank holds a gradient
+  (`parameter.grad` is `None`).
+- `--grad_clip` is applied by the optimizer to the summed gradient, with the
+  norm formed by one scalar all-reduce; the trainer's clipping is off. With
+  replicated AdamW Lightning clips after `reduce_instance_gradients`. With
+  sharding it would clip each rank's unreduced gradient, so it is rejected.
+- Checkpoints have the format of `torch.optim.AdamW`, whatever N is.
+  Lightning calls `consolidate_state_dict` on every rank before saving and
+  writes the state that rank 0 collected. A checkpoint written with N GPUs
+  loads with any other number of GPUs, and with or without sharding.
+- Only `--optimizer adamw` and only with `--graph_parallel_gpus`: Muon and
+  SOAP act on whole matrices, and under `ddp` DistributedDataParallel
+  would already have averaged the gradients. `train_graph_parallel` rejects
+  the option because it sums the gradients itself.
+
+Checked on the CPU with Gloo in float64 (`tests/test_sharded_adamw.py`):
+
+- On 1 and 2 ranks the weights and the gathered state after three updates
+  are bit-identical to the replicated AdamW of the summed gradient. On 3 and
+  4 ranks they agree to rounding, because the reduce-scatter may add in
+  another order. The checks use two param groups, small buckets that cut
+  tensors, and parameters without a gradient on some or all ranks.
+- Clipping matches `clip_grad_norm_`.
+- Checkpoints written on 2, 3 and 4 ranks continue on 1, 2, 3 and 4.
+- Under Lightning, with two spawned ranks, two epochs and a resume from
+  either kind of checkpoint, the weights, the optimizer state and the
+  learning-rate schedule are bit-identical to the replicated run.
+
+Checked on Piora (A100 80 GB, jobs 103982, 103983, 103986; record in the
+project repository, `experiments/results/2026-12-12-zero1-piora`):
+
+- The same tests with `NJORD_TEST_BACKEND=nccl` on 1 to 4 GPUs.
+- `train_model` at 0.25 degree, the authors' model from their weights,
+  float64, 4 updates on 4 GPUs: weights and optimizer state agree with the
+  replicated AdamW to 2e-14 of the update, also with `--grad_clip`.
+  Resumed on 2 GPUs, from a zero1 or a replicated checkpoint, the next
+  updates agree too (bit-identical from the replicated one).
+- Memory at width 2048 in BF16 on 4 GPUs (the capacity launch of the
+  benchmark runner, variant `sh4-z1`): peak 66.5 GiB instead of 71.8 GiB,
+  the AdamW state 1.76 GiB instead of 7.04 GiB per GPU, update time
+  unchanged.
+
+Not checked: several nodes, several instances on GPUs, BF16 through
+`train_model`, a long run.
+
 ### Garbage collections during training (diagnosis)
 
 In the benchmark of the sharded mode every rank ran a full collection of the

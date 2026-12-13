@@ -728,7 +728,29 @@ class ARModel(pl.LightningModule):
 
     def configure_optimizers(self):
         opt_name = getattr(self.args, "optimizer", "adamw")
-        if opt_name == "adamw":
+        sharding = getattr(self.args, "optimizer_sharding", "none")
+        if sharding not in ("none", "zero1"):
+            raise ValueError(f"Unknown --optimizer_sharding {sharding}")
+        if sharding == "zero1" and opt_name != "adamw":
+            # Muon and SOAP act on whole matrices; the flat slices of
+            # ShardedAdamW would cut them.
+            raise ValueError(
+                "--optimizer_sharding zero1 supports --optimizer adamw only"
+            )
+        if opt_name == "adamw" and sharding == "zero1":
+            from ..sharded_adamw import ShardedAdamW
+
+            # Same hyperparameters as the replicated AdamW below; the
+            # optimizer sums and clips the gradients itself
+            # (GraphParallelInstances sets the scale 1/G).
+            opt = ShardedAdamW(
+                self.parameters(),
+                lr=self.args.lr,
+                betas=(0.9, 0.95),
+                weight_decay=0.1,
+                max_grad_norm=getattr(self.args, "grad_clip", None),
+            )
+        elif opt_name == "adamw":
             opt = torch.optim.AdamW(
                 self.parameters(), lr=self.args.lr, betas=(0.9, 0.95), weight_decay=0.1
             )

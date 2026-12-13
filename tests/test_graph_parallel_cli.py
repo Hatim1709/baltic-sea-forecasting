@@ -2,6 +2,7 @@
 
 # Standard library
 import random
+from types import SimpleNamespace
 
 # Third-party
 import numpy as np
@@ -19,7 +20,10 @@ from neural_lam.train_graph_parallel import (
     main,
     parse_args,
 )
-from neural_lam.train_model import build_parser
+from neural_lam.graph_parallel_training import GraphParallelInstances
+from neural_lam.models.ar_model import ARModel
+from neural_lam.sharded_adamw import ShardedAdamW
+from neural_lam.train_model import build_parser, check_optimizer_sharding
 
 BASE_ARGS = [
     "--config_path",
@@ -57,6 +61,7 @@ def test_bridge_defaults_preserve_legacy_parser_defaults():
         ["--gp-max-steps", "0"],
         ["--limit_train_batches", "0"],
         ["--optimizer", "soap"],
+        ["--optimizer_sharding", "zero1"],
         ["--model", "graph_fm"],
         ["--use_atmosphere_g2m"],
     ],
@@ -227,3 +232,77 @@ def test_update_comparison_accepts_equal_updates_and_rejects_shapes():
             1e-4,
             1e-5,
         )
+
+
+@pytest.mark.parametrize(
+    "arguments,message",
+    [
+        ([], "needs --graph_parallel_gpus"),
+        (["--graph_parallel_gpus", "2", "--optimizer", "muon"], "adamw only"),
+        (["--graph_parallel_gpus", "2", "--optimizer", "soap"], "adamw only"),
+    ],
+)
+def test_optimizer_sharding_rejects_other_reductions(arguments, message):
+    args = build_parser().parse_args(
+        ["--optimizer_sharding", "zero1"] + arguments
+    )
+    with pytest.raises(ValueError, match=message):
+        check_optimizer_sharding(args)
+
+
+def test_optimizer_sharding_builds_sharded_adamw():
+    args = build_parser().parse_args(
+        [
+            "--optimizer_sharding",
+            "zero1",
+            "--graph_parallel_gpus",
+            "2",
+            "--grad_clip",
+            "0.7",
+        ]
+    )
+    check_optimizer_sharding(args)
+    module = torch.nn.Linear(3, 2)
+    module.args = args
+    optimizer = ARModel.configure_optimizers(module)["optimizer"]
+    assert isinstance(optimizer, ShardedAdamW)
+    assert optimizer.max_grad_norm == 0.7
+    replicated = build_parser().parse_args([])
+    module.args = replicated
+    plain = ARModel.configure_optimizers(module)["optimizer"]
+    assert type(plain) is torch.optim.AdamW
+    # Same hyperparameters, so checkpoints are interchangeable.
+    assert optimizer.param_groups[0].keys() == plain.param_groups[0].keys()
+    for key in ("lr", "betas", "eps", "weight_decay"):
+        assert optimizer.param_groups[0][key] == plain.param_groups[0][key]
+    args.optimizer = "muon"
+    module.args = args
+    with pytest.raises(ValueError, match="adamw only"):
+        ARModel.configure_optimizers(module)
+
+
+def test_instances_hand_the_reduction_to_sharded_adamw():
+    callback = GraphParallelInstances("plan", "graph", 2, "sharded", 0)
+    callback.layout = SimpleNamespace(instances=3)
+    sharded = ShardedAdamW(torch.nn.Linear(3, 2).parameters())
+    trainer = SimpleNamespace(optimizers=[sharded], gradient_clip_val=None)
+    callback._configure_optimizers(trainer)
+    assert callback.sharded_optimizer
+    assert sharded.gradient_scale == 1 / 3 and sharded.group is None
+    # The callback must not sum as well: with no layout it would fail.
+    callback.layout = None
+    callback.on_after_backward(trainer, None)
+    callback.layout = SimpleNamespace(instances=3)
+    with pytest.raises(ValueError, match="max_grad_norm"):
+        callback._configure_optimizers(
+            SimpleNamespace(optimizers=[sharded], gradient_clip_val=1.0)
+        )
+    other = torch.optim.AdamW(torch.nn.Linear(3, 2).parameters())
+    with pytest.raises(ValueError, match="mixed"):
+        callback._configure_optimizers(
+            SimpleNamespace(optimizers=[sharded, other], gradient_clip_val=None)
+        )
+    callback._configure_optimizers(
+        SimpleNamespace(optimizers=[other], gradient_clip_val=None)
+    )
+    assert not callback.sharded_optimizer
