@@ -10,6 +10,12 @@
 #SBATCH --time=06:00:00
 #SBATCH --output=/scratch/hatim1709/njord/slurm-ckpt-steps-1-3-%j.out
 #
+# HISTORICAL: this job was run once (job 87918, results in
+# benchmarks/results/piora_2026-11-20/). It is kept to reproduce those numbers.
+# For new measurements use benchmarks/piora_pareto.sbatch (PARETO.md): it adds
+# partial unroll, unroll+internal at every T, torch.compile, roofline data and
+# resumable sessions.
+#
 # Checkpointing follow-up, steps 1-3, on the shared reference workload
 # (GraphEFM, hierarchical graph, d=1024, bf16, CRPS 0, latent 16):
 #   preflight  - checks code, GPU, data, reference workload, torch.compile

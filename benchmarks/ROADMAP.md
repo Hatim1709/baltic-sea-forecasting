@@ -1,6 +1,6 @@
 # Checkpointing work: status and roadmap
 
-Status as of 2026-12-07. "Verified" means run on CPU in tests; GPU results are
+Status as of 2026-12-13. "Verified" means run on CPU in tests; GPU results are
 in RESULTS.md (A100) and REPORT_2026-11-26.md (student cluster). Branch `nils`,
 on top of the pinned commit `288164d`.
 
@@ -37,12 +37,11 @@ on top of the pinned commit `288164d`.
 
 ## Open
 
-- [ ] Final benchmarking with Hatim on Piora (reference workload):
-  - partial unroll: T=6, `unroll` with K=3, predicted about 40.7 GiB and
-    1.4x time; a K sweep at T=4
-  - `--compile_layers` at d=1024 and together with `unroll`
-  - GPU operation profile (`KERNELS_ONLY=1`): why is forward about 3.5x slower
-    than backward? (no GPU events were recorded on the student cluster)
+- [ ] (covered by the Pareto study, stages `t6_main`, `t6_compile`, `profile`)
+      partial unroll K=1..5 at T=6 (predicted: K=3 about 40.7 GiB, 1.4x time),
+      `--compile_layers` at d=1024 with `off`/`unroll`/`unroll+internal`,
+      and the GPU operation profile (`KERNELS_ONLY=1`: why is forward about
+      3.5x slower than backward?)
 - [ ] Split the step at the latent (two checkpoint blocks): predicted lower
       peak at unchanged time; not implemented
 - [ ] Fewer fp32 casts (32% of saved memory is fp32): check accuracy impact
@@ -57,3 +56,17 @@ on top of the pinned commit `288164d`.
 - [ ] Offload saved activations to CPU memory and overlap the copy with compute
 - [ ] CUDA graphs or streams to cut launch overhead of recomputation
 - [ ] Larger width / longer rollout / 0.25° grid: where does each policy stop fitting?
+
+## Next, in order (decided 2026-12-13)
+
+1. Hatim runs the quick check, then the Pareto study (PARETO.md).
+2. Meanwhile, no GPU needed: plot script tested on pilot and synthetic data;
+   fit `peak = S + (T-k)*a` and `time = T*t*(1 + r*k/T)` and compare with the
+   measured K sweep (this tests `plan_unroll_steps.py`); write down before the
+   data arrive what counts as "unroll is near-optimal".
+3. If that holds: check whether a 0.25 degree run fits one GPU at all (one
+   launch of `off` and `unroll`, T=1); if it does not, the 0.25 degree
+   question belongs to the multi-GPU work.
+4. Multi-GPU: read the merged graph-parallel code (PR #2, merged 2026-12-03),
+   find out whether `--ckpt_policy` applies there and whether recomputation
+   repeats the halo exchange; measure store-halo vs recompute-halo.

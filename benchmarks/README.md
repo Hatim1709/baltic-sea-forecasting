@@ -5,7 +5,8 @@ memory/time trade-off, and is more effort than plain `unroll` worth it?
 
 **Read first:** `REPORT_2026-11-26.md` (conclusion, profiling) and
 `RESULTS.md` (policy comparison on the A100). `ROADMAP.md` lists what is done
-and what is open.
+and what is open. `PARETO.md` describes the study that produces the
+memory/time Pareto plot (in progress).
 
 ## Policies (`--ckpt_policy`, `neural_lam/checkpointing.py`)
 
@@ -15,7 +16,8 @@ and what is open.
 | `unroll` | each whole forecast step | 1.81x time, memory flat in T |
 | `internal` | each GNN layer | 1.79x, +3.6 GiB per step |
 | `selective` | per layer, matmul results kept (PyTorch SAC) | 1.76x, +6.2 GiB per step |
-| `unroll+internal`, `unroll+selective` | both, nested | dominated; see RESULTS.md |
+| `unroll+internal` | both, nested | memory floor (13.7 GiB at T=2) for about 2.4x time; T=2 only so far |
+| `unroll+selective` | both, nested | dominated (2.57x, no lower peak); see RESULTS.md |
 | `auto` (default) | as before our changes (`unroll` if more than one step) | |
 
 The benchmark runner accepts variant labels: `unroll@k3` (checkpoint only the
@@ -35,7 +37,7 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 | file | purpose |
 |---|---|
 | `run_ckpt_policy_benchmark.py` | policy benchmark: fresh process per launch, audit by event counters, bootstrap intervals; refuses a workload that differs from `experiments/reference_workload.py` |
-| `piora_ckpt_steps_1_3.sbatch` | one Piora job: `preflight.py`, compile probe, benchmark at T=2/4/6 |
+| `piora_ckpt_steps_1_3.sbatch` | historical: the job that produced `results/piora_2026-11-20/` (already run); superseded by `piora_pareto.sbatch` |
 | `preflight.py` | checks code, GPU, data, reference file, `torch.compile` |
 | `profile_peak.py`, `dinfk_profile_peak.sbatch` | profile one update of `off` (1 step) and `unroll` (2 steps) on any one GPU; student-cluster job script |
 | `analyze_profile.py`, `analyze_snapshot.py` | read the profile: phase peaks, memory and time per region, prediction for keeping regions stored; what was alive at the peak |
@@ -49,11 +51,15 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 CPU tests: `tests/test_checkpoint_policy.py`, `test_ckpt_benchmark.py`,
 `test_profiling.py`, `test_compile_layers.py` (the last needs g++).
 Nothing in `plan_unroll_steps.py` / `--ckpt_unroll_steps` has been run on a GPU
-yet (CPU tests only).
+yet (CPU tests only); the Pareto study is the first GPU run of partial unroll.
+Python 3.9 compatible (Piora): no newer syntax in these files.
 
 ## Run it
 
-**Piora, policy study** (Hatim; from the `nils` branch, one A100):
+**Piora, current study:** follow `PARETO.md` (`piora_pareto.sbatch`). The
+older job below is kept to reproduce `results/piora_2026-11-20/`.
+
+**Piora, first policy study** (historical; from the `nils` branch, one A100):
 
 ```bash
 cd ~/njord-dphpc && git switch main && git pull           # reference workload

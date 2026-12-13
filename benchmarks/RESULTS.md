@@ -12,6 +12,7 @@ commit `e78376e`, torch 2.6.0+cu124. Memory in MiB, time relative to `off`.
 | `unroll` | everything inside one forecast step (only the state between steps is kept) |
 | `internal` | everything inside each GNN layer |
 | `selective` | per layer, but matrix-multiplication results are kept (PyTorch SAC) |
+| `unroll+internal` | both (nested); measured at T=2 only, see below |
 | `unroll+selective` | both (nested) |
 
 ## Peak memory
@@ -29,16 +30,21 @@ Time: `internal` 1.79x, `selective` 1.76x, `unroll` 1.81x,
 
 ## Findings
 
-1. Every useful policy costs about 1.8x time. Nothing is cheaper than
-   `unroll` for memory, and `selective` saves little over `internal`.
+1. Every single-level policy costs about 1.8x time. For T of 4 and more,
+   `unroll` has the lowest memory of them (flat in T). At T=2 `internal` is
+   slightly lower (17.2 vs 18.7 GiB) and about equally fast, so `unroll` is
+   not on the frontier there. `selective` saves little over `internal`. Only
+   nesting `unroll+internal` goes lower: 13.7 GiB at T=2 for 2.39x time
+   (Hatim's run of 2026-11-19 at an earlier commit, 29.0 GiB for `off`;
+   never run at T=4 or T=6 yet).
 2. Memory is linear in T: peak = S + T*a (a about 10.7 GiB per step). The
    fitted S of about 7.8 GiB is not only weights and optimizer: the profile
    at width 512 shows weights and optimizer are small, and about 30% of a
    one-step peak is short-lived temporary buffers. `unroll` pays S + one
    step, because only the small state between steps is stored (hence ~20 MiB
    per extra step).
-3. Nesting (`unroll+selective`) is dominated: 2.57x time and no better peak
-   than `unroll`. Its memory grows with T (2.7 GiB per step) because the matmul
+3. Nesting selective checkpoints (`unroll+selective`) is dominated: 2.57x time
+   and no better peak than `unroll`. Its memory grows with T (2.7 GiB per step) because the matmul
    outputs kept by the inner selective checkpoints live in the checkpoint's
    own cache, which the outer step checkpoint does not release before
    backward (CPU test `test_nested_selective_keeps_matmul_outputs_of_every_step`).
@@ -46,9 +52,13 @@ Time: `internal` 1.79x, `selective` 1.76x, `unroll` 1.81x,
    `internal` about T=19, `unroll` unbounded (floor: one step must fit).
 5. Cheap gain available: checkpoint only as many steps as the budget needs
    (`--ckpt_unroll_steps K`, `plan_unroll_steps.py`). Predicted, not yet run
-   on a GPU: T=6, K=3 gives about 40,654 MiB at about 1.4x time. The profile
+   on a GPU (the Pareto study, PARETO.md, measures K=1..5 at T=6): T=6, K=3
+   gives about 40,654 MiB at about 1.4x time. The profile
    suggests this is the best a finer policy can do (REPORT_2026-11-26.md).
-6. Raw outputs: `results/piora_2026-11-20/`.
+6. Raw outputs: `results/piora_2026-11-20/`. This run used 3 launches per
+   policy at T=4 and T=6 (6 at T=2): enough to see the trend, thin for
+   intervals. The Pareto study (PARETO.md) repeats it with 8 launches and adds
+   `unroll+internal` at every T.
 
 ## torch.compile
 
