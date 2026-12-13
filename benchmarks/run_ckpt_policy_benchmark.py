@@ -65,7 +65,60 @@ POLICIES = ("off", "unroll", "internal", "unroll+internal")
 # counters are identical); what differs is which operations are recomputed.
 SELECTIVE_POLICIES = ("selective", "unroll+selective")
 ALL_POLICIES = POLICIES + SELECTIVE_POLICIES
+COMPILE_SUFFIX = "+compile"
 WARMUP = 5  # fixed in StepMeasurements (train_model.py)
+
+
+def parse_variant(label):
+    """
+    Split a variant label into its settings.
+
+    A variant is a checkpoint policy plus optional extras:
+      "unroll"             policy only
+      "unroll@k3"          step checkpointing for the FIRST 3 forecast steps
+                           only (--ckpt_unroll_steps 3); needs base "unroll"
+      "off+compile"        policy with --compile_layers
+      "unroll@k3+compile"  both
+    Returns {"base": str, "k": int or None, "compile": bool}. Raises
+    ValueError for anything else. Plain policy names are valid variants, so
+    existing commands and result files keep working.
+    """
+    text = str(label)
+    compiled = text.endswith(COMPILE_SUFFIX)
+    if compiled:
+        text = text[: -len(COMPILE_SUFFIX)]
+    k = None
+    if "@k" in text:
+        text, _, digits = text.rpartition("@k")
+        if not digits.isdigit() or int(digits) < 1:
+            raise ValueError(
+                f"'{label}': @k needs a whole number of steps >= 1"
+            )
+        k = int(digits)
+        if text != "unroll":
+            raise ValueError(
+                f"'{label}': partial step checkpointing (@k) is only "
+                "defined for the base policy 'unroll'"
+            )
+    if text not in ALL_POLICIES:
+        raise ValueError(
+            f"'{label}': unknown policy '{text}', choose from {ALL_POLICIES}"
+        )
+    return {"base": text, "k": k, "compile": compiled}
+
+
+def variant_type(label):
+    """argparse type for variant labels"""
+    try:
+        parse_variant(label)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+    return label
+
+
+def safe_name(label):
+    """Variant label as a file-name fragment"""
+    return "".join(c if c.isalnum() else "-" for c in label)
 BOOTSTRAP_DRAWS = 10_000
 SUMMARY_FIELDS = (
     "policy",
@@ -137,7 +190,7 @@ def build_plan(policies, launches, seed):
         for policy in order:
             plan.append(
                 {
-                    "run": f"{len(plan) + 1:02d}_{policy.replace('+', '-')}"
+                    "run": f"{len(plan) + 1:02d}_{safe_name(policy)}"
                     f"_r{repeat}",
                     "repeat": repeat,
                     "policy": policy,
@@ -171,7 +224,12 @@ def training_args(width, steps, policy, measured, extra_args=""):
     args += ["--ar_steps_train", str(steps)]
     args += ["--epochs", str(epochs)]
     args += ["--limit_train_batches", str(batches)]
-    args += ["--ckpt_policy", policy]
+    variant = parse_variant(policy)
+    args += ["--ckpt_policy", variant["base"]]
+    if variant["k"] is not None:
+        args += ["--ckpt_unroll_steps", str(variant["k"])]
+    if variant["compile"]:
+        args += ["--compile_layers"]
     return args + shlex.split(extra_args)
 
 
@@ -234,12 +292,12 @@ def check_reference(module, args, policy):
     Returns (same_workload, report_text). The checkpoint policy is this
     benchmark's study setting, so --ckpt_policy is left out of the comparison.
     """
-    candidate = without_flag(
-        training_args(
-            args.width, args.steps, policy, args.measured, args.extra_args
-        ),
-        "--ckpt_policy",
+    candidate = training_args(
+        args.width, args.steps, policy, args.measured, args.extra_args
     )
+    # Study settings of this benchmark, not part of the workload
+    for flag in ("--ckpt_policy", "--ckpt_unroll_steps", "--compile_layers"):
+        candidate = without_flag(candidate, flag)
     try:
         reference = module.reference_args(
             args.width,
@@ -290,6 +348,26 @@ def infer_layer_executions(policy, counts, forecast_steps):
     calls = counts["layer_calls"]
     blocks = counts["layer_blocks"]
     unrolls = counts["unroll_blocks"]
+    variant = parse_variant(policy)
+    if variant["k"] is not None:
+        # Partial unroll: only the first k of T steps run twice. Every step
+        # has the same number of layer executions (N / T; 21 per step in the
+        # reference model), so calls = N + k * N / T = N * (T + k) / T.
+        k = variant["k"]
+        if not 1 <= k < forecast_steps:
+            return None, [f"@k{k} needs 1 <= k < {forecast_steps} steps"]
+        if calls == 0 or (calls * forecast_steps) % (forecast_steps + k):
+            return None, [
+                f"layer_calls={calls} does not fit {k} of "
+                f"{forecast_steps} steps checkpointed"
+            ]
+        n = calls * forecast_steps // (forecast_steps + k)
+        problems = []
+        if blocks != 0:
+            problems.append(f"layer_blocks={blocks}, expected 0")
+        if unrolls != k:
+            problems.append(f"unroll_blocks={unrolls}, expected {k}")
+        return n, problems
     divisor, block_factor, unroll_expected = {
         "off": (1, 0, 0),
         "unroll": (2, 0, forecast_steps),
@@ -297,7 +375,7 @@ def infer_layer_executions(policy, counts, forecast_steps):
         "unroll+internal": (3, 2, forecast_steps),
         "selective": (2, 1, 0),
         "unroll+selective": (3, 2, forecast_steps),
-    }[policy]
+    }[variant["base"]]
     problems = []
     if calls % divisor or calls == 0:
         return None, [f"layer_calls={calls} not a multiple of {divisor}"]
@@ -307,6 +385,31 @@ def infer_layer_executions(policy, counts, forecast_steps):
     if unrolls != unroll_expected:
         problems.append(f"unroll_blocks={unrolls}, expected {unroll_expected}")
     return n, problems
+
+
+def compile_log_problem(log_path, want_compile):
+    """
+    Check the training log for the line that train_model prints when
+    --compile_layers is on ("torch.compile: <n> GNN layers compiled").
+    The event counters cannot show this, because the counters stay in
+    ordinary Python (compile_layers.py). Returns a problem text or None.
+    """
+    text = Path(log_path).read_text(encoding="utf-8", errors="replace")
+    marker = "torch.compile: "
+    found = [
+        line[line.index(marker) :]
+        for line in text.splitlines()
+        if marker in line and "GNN layers compiled" in line
+    ]
+    if want_compile and not found:
+        return "compile requested but the log has no 'GNN layers compiled'"
+    if want_compile:
+        count = found[0][len(marker) :].split()[0]
+        if not count.isdigit() or int(count) == 0:
+            return f"compile requested but '{found[0]}' compiled no layers"
+    if not want_compile and found:
+        return "compile not requested but the log reports compiled layers"
+    return None
 
 
 def audit_launch(rows, item, width, steps, measured):
@@ -323,16 +426,17 @@ def audit_launch(rows, item, width, steps, measured):
         if int(row["step"]) != index or row["phase"] != expected_phase:
             problems.append(f"unexpected step/phase at row {index}")
             break
-    if any(row["ckpt_policy"] != policy for row in rows):
+    base = parse_variant(policy)["base"]
+    if any(row["ckpt_policy"] != base for row in rows):
         problems.append("recorded ckpt_policy differs from the requested one")
-    want_unroll = policy.startswith("unroll")
+    want_unroll = base.startswith("unroll")
     # Recorded per-layer mode: "True", "False" or "selective"
     want_internal = {
         "internal": "True",
         "unroll+internal": "True",
         "selective": "selective",
         "unroll+selective": "selective",
-    }.get(policy, "False")
+    }.get(base, "False")
     if any((row["checkpointing"] == "True") != want_unroll for row in rows):
         problems.append("step-level checkpointing flag does not match policy")
     if any(row["internal_ckpt"] != want_internal for row in rows):
@@ -617,6 +721,11 @@ def run_launch(item, args, session):
     measured_rows, counts, problems = audit_launch(
         rows, item, args.width, args.steps, args.measured
     )
+    problem = compile_log_problem(
+        log_path, parse_variant(item["policy"])["compile"]
+    )
+    if problem:
+        problems.append(problem)
     times = [float(r["step_ms"]) for r in measured_rows]
     record.update(
         status="completed" if not problems else "audit_failed",
@@ -717,6 +826,114 @@ def write_results(session, records, args, policies, planned_per_policy):
     return rows, problems
 
 
+
+# ------------------------------------------------------------------ resuming
+
+INT_FIELDS = (
+    "repeat",
+    "width",
+    "forecast_steps",
+    "returncode",
+    "measured_steps",
+    "layer_calls",
+    "layer_blocks",
+    "unroll_blocks",
+    "layer_executions_plain_forward",
+)
+FLOAT_FIELDS = (
+    "mean_ms",
+    "median_ms",
+    "stdev_ms",
+    "peak_allocated_mib",
+    "peak_reserved_mib",
+    "max_rel_loss_diff_vs_off",
+    "process_seconds",
+)
+FINAL_STATUSES = ("completed", "oom")
+
+
+def typed_record(row):
+    """A launches.csv row (strings) back as a launch record (numbers)"""
+    record = {k: (None if row.get(k) in (None, "") else row[k]) for k in row}
+    for key in INT_FIELDS:
+        if record.get(key) is not None:
+            record[key] = int(float(record[key]))
+    for key in FLOAT_FIELDS:
+        if record.get(key) is not None:
+            record[key] = float(record[key])
+    return record
+
+
+def launch_losses(run_dir):
+    """Loss column of the measurement CSV kept in a launch folder, or None"""
+    files = sorted(Path(run_dir).glob("step-measurements-*.csv"))
+    if len(files) != 1:
+        return None
+    return [r["loss"] for r in read_csv(files[0])]
+
+
+def set_aside_old_attempts(session, run):
+    """
+    Rename an existing launch folder (an interrupted or failed attempt) so
+    that the new attempt starts clean and the old evidence is kept.
+    """
+    folder = Path(session) / run
+    if not folder.exists():
+        return
+    number = 1
+    while (Path(session) / f"{run}.attempt-{number}").exists():
+        number += 1
+    folder.rename(Path(session) / f"{run}.attempt-{number}")
+
+
+def resume_session(session, plan, args, reference_path):
+    """
+    Validate that an existing session can be continued and return its
+    finished launches ({run name: record}).
+
+    Refuses when the plan, the workload settings or the checked-out code
+    differ from the start of the session: mixing them would make the numbers
+    incomparable. Completed and out-of-memory launches are final; failed,
+    timed-out and audit-failed ones are kept for review unless
+    --retry_failed is given. Each resume is logged in resumes.jsonl.
+    """
+    manifest = json.loads((session / "manifest.json").read_text("utf-8"))
+    if manifest["plan"] != plan:
+        raise SystemExit(
+            "ERROR: the plan (policies, launches, seed) differs from the "
+            f"one stored in {session}/manifest.json; cannot resume."
+        )
+    for key in ("width", "steps", "measured", "extra_args", "seed"):
+        if manifest["args"].get(key) != getattr(args, key):
+            raise SystemExit(
+                f"ERROR: --{key} differs from the stored session "
+                f"({manifest['args'].get(key)!r} vs {getattr(args, key)!r})"
+            )
+    now = provenance(Path(args.source), reference_path)
+    for key in ("git_sha", "project_git_sha"):
+        before = (manifest["provenance"].get(key) or {}).get("stdout")
+        after = (now.get(key) or {}).get("stdout")
+        if before != after:
+            raise SystemExit(
+                f"ERROR: {key} changed since the session started "
+                f"({before!r} -> {after!r}); start a new session."
+            )
+    with (session / "resumes.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(now, default=str) + "\n")
+    finished = {}
+    launches = session / "launches.csv"
+    for row in read_csv(launches) if launches.exists() else []:
+        record = typed_record(row)
+        final = record["status"] in FINAL_STATUSES or (
+            not args.retry_failed
+        )
+        if not final:
+            continue
+        if record["status"] == "completed":
+            record["_losses"] = launch_losses(session / record["run"])
+        finished[record["run"]] = record
+    return finished
+
 # -------------------------------------------------------------------- main
 
 
@@ -731,6 +948,22 @@ def parse_args(argv=None):
         "(for example sample_data/)",
     )
     parser.add_argument("--output_dir", default="ckpt_policy_runs")
+    parser.add_argument(
+        "--session_dir",
+        metavar="DIR",
+        help="use exactly this session folder instead of a time-stamped one."
+        " If it already holds a session, the run RESUMES it: finished "
+        "launches (completed or out of memory) are kept and never repeated, "
+        "an interrupted launch is set aside, and the plan, workload and code "
+        "must be unchanged",
+    )
+    parser.add_argument(
+        "--retry_failed",
+        action="store_true",
+        help="when resuming, run launches that failed, timed out or failed "
+        "the audit again (the old attempt stays in <run>.attempt-N). Off by "
+        "default so that a bad launch is looked at, not silently replaced",
+    )
     parser.add_argument(
         "--source",
         default=str(Path(__file__).resolve().parents[1]),
@@ -759,7 +992,14 @@ def parse_args(argv=None):
         help=f"measured updates per launch (after {WARMUP} warmup)",
     )
     parser.add_argument(
-        "--policies", nargs="+", choices=ALL_POLICIES, default=list(POLICIES)
+        "--policies",
+        nargs="+",
+        type=variant_type,
+        default=list(POLICIES),
+        metavar="VARIANT",
+        help="policies to compare; each may carry extras: unroll@k3 "
+        "(checkpoint the first 3 steps only), off+compile "
+        "(--compile_layers). Plain policies: " + ", ".join(ALL_POLICIES),
     )
     parser.add_argument(
         "--seed",
@@ -807,9 +1047,7 @@ def parse_args(argv=None):
 def summarize_only(args):
     session = Path(args.summarize_only)
     records = read_csv(session / "launches.csv")
-    policies = [
-        p for p in ALL_POLICIES if any(r["policy"] == p for r in records)
-    ]
+    policies = list(dict.fromkeys(r["policy"] for r in records))
     planned = len({r["repeat"] for r in records})
     rows, problems = write_results(session, records, args, policies, planned)
     print(markdown_table(rows))
@@ -847,12 +1085,22 @@ def main(argv=None):
                     " numbers would not be comparable. Fix the flags (see"
                     " above) or pass --skip_reference_check."
                 )
-    if "--ckpt_unroll_steps" in args.extra_args:
-        raise SystemExit(
-            "ERROR: the audit of event counters assumes every forecast step"
-            " is checkpointed; run partial unroll (--ckpt_unroll_steps) with"
-            " the training script directly."
-        )
+    for flag in ("--ckpt_unroll_steps", "--compile_layers"):
+        if flag in args.extra_args:
+            raise SystemExit(
+                f"ERROR: do not pass {flag} through --extra_args; use a "
+                "variant label (unroll@k3, off+compile) so the audit knows "
+                "what to expect."
+            )
+    for label in args.policies:
+        variant = parse_variant(label)
+        if variant["k"] is not None and variant["k"] >= args.steps:
+            raise SystemExit(
+                f"ERROR: {label} needs fewer checkpointed steps than the "
+                f"rollout length ({args.steps}); use plain 'unroll'."
+            )
+    if len(set(args.policies)) != len(args.policies):
+        raise SystemExit("ERROR: --policies lists a variant twice")
     plan = build_plan(args.policies, args.launches, args.seed)
     if args.dry_run:
         for item in plan:
@@ -866,37 +1114,60 @@ def main(argv=None):
             print(item["run"], shlex.join(command), sep="\n  ")
         return None
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    session = (
-        Path(args.output_dir).expanduser().resolve() / f"ckpt_policy_{stamp}"
-    )
-    session.mkdir(parents=True)
-    (session / "manifest.json").write_text(
-        json.dumps(
-            {
-                "args": vars(args),
-                "plan": plan,
-                "reference_check": {
-                    "same_workload": same_workload,
-                    "report": reference_report,
+    if args.session_dir:
+        session = Path(args.session_dir).expanduser().resolve()
+    else:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        session = (
+            Path(args.output_dir).expanduser().resolve()
+            / f"ckpt_policy_{stamp}"
+        )
+    finished = {}
+    if (session / "manifest.json").exists():
+        finished = resume_session(session, plan, args, reference_path)
+        print(
+            f"Resuming {session}: {len(finished)} of {len(plan)} launches "
+            "are already finished and will not be repeated",
+            flush=True,
+        )
+    else:
+        if session.exists() and any(session.iterdir()):
+            raise SystemExit(
+                f"ERROR: {session} exists and is not a benchmark session"
+            )
+        session.mkdir(parents=True, exist_ok=True)
+        (session / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "args": vars(args),
+                    "plan": plan,
+                    "reference_check": {
+                        "same_workload": same_workload,
+                        "report": reference_report,
+                    },
+                    "provenance": provenance(
+                        Path(args.source), reference_path
+                    ),
                 },
-                "provenance": provenance(Path(args.source), reference_path),
-            },
-            indent=2,
-            default=str,
+                indent=2,
+                default=str,
+            )
+            + "\n",
+            encoding="utf-8",
         )
-        + "\n",
-        encoding="utf-8",
-    )
-    if reference_report:
-        (session / "reference_check.txt").write_text(
-            reference_report + "\n", encoding="utf-8"
-        )
+        if reference_report:
+            (session / "reference_check.txt").write_text(
+                reference_report + "\n", encoding="utf-8"
+            )
     print("Session folder:", session, flush=True)
 
     records = []
     for index, item in enumerate(plan, 1):
+        if item["run"] in finished:
+            records.append(finished[item["run"]])
+            continue
         print(f"[{index}/{len(plan)}] {item['run']} ...", flush=True)
+        set_aside_old_attempts(session, item["run"])
         record = run_launch(item, args, session)
         records.append(record)
         add_loss_comparison(records)
@@ -908,6 +1179,7 @@ def main(argv=None):
         )
         if record["audit_problems"]:
             print("    AUDIT:", record["audit_problems"], flush=True)
+    add_loss_comparison(records)
 
     rows, problems = write_results(
         session, records, args, args.policies, args.launches

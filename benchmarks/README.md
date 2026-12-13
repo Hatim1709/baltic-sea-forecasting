@@ -18,6 +18,12 @@ and what is open.
 | `unroll+internal`, `unroll+selective` | both, nested | dominated; see RESULTS.md |
 | `auto` (default) | as before our changes (`unroll` if more than one step) | |
 
+The benchmark runner accepts variant labels: `unroll@k3` (checkpoint only the
+first 3 steps, `--ckpt_unroll_steps 3`) and a `+compile` suffix
+(`--compile_layers`), e.g. `unroll@k3+compile`. Every launch is audited
+(exact counters; compile checked in the log). `--session_dir DIR` makes a
+session resumable: finished launches are never repeated.
+
 Extra switches: `--ckpt_unroll_steps K` (checkpoint only the first K forecast
 steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 (`torch.compile` of the GNN layers, about 8-9% faster and 8-12% less memory),
@@ -35,6 +41,9 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 | `analyze_profile.py`, `analyze_snapshot.py` | read the profile: phase peaks, memory and time per region, prediction for keeping regions stored; what was alive at the peak |
 | `plan_unroll_steps.py` | K for a memory budget (linear model fitted on the A100 data) |
 | `compile_budget_probe.py` | single-layer check of `torch.compile` with a memory budget (optional) |
+| `PARETO.md`, `pareto_design.py`, `piora_pareto.sbatch` | memory/time Pareto study: design, one resumable Slurm job (about 12 GPU hours in stages), instructions for Hatim |
+| `roofline_probe.py`, `forward_work.py` | measured peak bandwidth/compute of the GPU; FLOPs and bytes of one update (roofline); both have `--selftest` |
+| `pareto_collect.py` | launches to tables: means with 95% bootstrap intervals, Pareto status, paired ratios, roofline bounds |
 | `results/` | raw outputs: `piora_2026-11-20/` (Hatim's A100 run), `student_cluster_2026-11-26/`, `student_cluster_2026-11-27/` |
 
 CPU tests: `tests/test_checkpoint_policy.py`, `test_ckpt_benchmark.py`,

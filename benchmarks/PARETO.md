@@ -1,0 +1,153 @@
+# Memory/time Pareto study
+
+**Question.** Is `unroll` (checkpoint every forecast step) close to optimal, in
+the sense that a clearly faster policy needs much more memory, and a clearly
+smaller one costs much more time?
+
+**What "Pareto" means.** A policy is a point (peak GPU memory, update time).
+Point A *dominates* B if A is better on both axes. The *Pareto frontier* is the
+set of points nobody dominates. If every other policy lies on or behind that
+frontier, no tested policy improves one axis for free.
+
+This study collects the data for that plot, with 95% confidence intervals on
+both axes, plus the bounds that explain *why* the frontier looks as it does.
+
+## What the data can and cannot show
+
+| Claim | Evidence in this study | Caveat |
+|---|---|---|
+| No tested policy beats the frontier | All 6 policies, partial unroll k=1..5, and `torch.compile` variants, with CIs; points marked `dominated` only when intervals are disjoint | "Tested" is not "all possible". Policies we did not build (per-region planner, latent split, offload) are not covered |
+| Faster needs more memory | Partial unroll at T=6 traces a line from 18.8 to 73.5 GiB; each step kept stored buys time linearly | The line is measured at k=0..6, not proven for every schedule |
+| Smaller needs more time | `unroll+internal` (memory floor) costs about 2.4x | Part of memory (weights, optimizer, temporary buffers) cannot be checkpointed away |
+| The forward pass cannot get much faster | Roofline: measured peak bandwidth/compute (`roofline_probe.py`) vs counted work (`forward_work.py`) gives a lower bound on forward time | The byte count is an estimate (see the header of `forward_work.py`); custom fused kernels are not seen |
+| Cost per GiB of stored activations is the same everywhere | `profile_peak.py` at width 1024 (per-region saved MiB and forward ms) | One profile, one GPU type |
+
+It is a **systems result for this model, GPU and graph (1 degree, width 1024,
+A100 80 GB)**, not a proof, and says nothing about forecast quality.
+
+**Finding to keep in mind before writing it up.** In the pilot data
+(`results/piora_2026-11-20`, T=2), `unroll` is *not* on the frontier:
+`internal` used about 1.7 GiB less and was about 1% faster. `unroll` becomes
+the memory floor only for T of about 4 and more, where `internal` grows by
+3.6 GiB per step. So the honest statement is "optimal for rollouts of four or
+more steps", and the study includes T=1, 2 and 6 to show where the frontier
+changes.
+
+## How the lecture material is used
+
+| Technique (DPHPC) | Where |
+|---|---|
+| Confidence intervals, launch as sample unit (Hoefler & Belli rules 5, 7, 9) | `pareto_collect.py`: bootstrap over launches, 10,000 draws, fixed seeds; whole-launch resampling, never updates |
+| Report unfavorable results (rule 2) | OOM and failed launches stay in `pareto_points.csv` (`n_oom`, `n_failed_other`); nothing is dropped |
+| Arithmetic mean of costs, ratio of sums (rules 3, 4) | `pareto_ratios.csv`: sums over matched repeats inside one session |
+| Check the distribution (rule 6), report drift | skew, CV, first-vs-second-half drift per point; flagged in `collect_report.txt` |
+| Full environment (rule 9), timing/sync (rule 10) | `env` stage (nvidia-smi, clocks, pip freeze, git SHAs); the timer is the existing synchronized `StepMeasurements` |
+| Performance bounds (rule 11), roofline (lecture 8) | `roofline_probe.py` (measured ceilings), `forward_work.py` (work), `roofline_bounds.json` |
+| Interpretable plots (rule 12) | see "Building the plot" below |
+| Memory/recompute model, bounds from a fitted model | to do after the data: fit `peak = S + (T - k)*a` and `time = T*t*(1 + r*k/T)` from the partial-unroll data and overlay it |
+
+Not applicable here: isoefficiency and Amdahl scaling in the number of GPUs
+(this is single-GPU). They become relevant for the partitioned-graph question
+(recompute vs. halo communication).
+
+## What is measured (design: `pareto_design.py`)
+
+Reference workload; one **launch** = a fresh process with 5 warmup and 20
+measured complete updates; the launch is the sample unit. 8 launches per
+variant. Why 8: in the pilot the launch-to-launch spread of the update time was
+at most 1.23%, so 8 launches give a half-width of about 1% (target 5%); peak
+memory varied by 5 MiB (0.03%). Variants inside a session are shuffled per
+repeat, so GPU drift does not favour a policy.
+
+| Stage | T | Variants | Launches | About |
+|---|---|---|---|---|
+| `t6_main` | 6 | off, unroll, internal, selective, unroll+internal, unroll+selective, unroll@k1..k5 | 88 | 5.5 h |
+| `t2_main` | 2 | the 6 policies, unroll@k1 | 56 | 1.6 h |
+| `t1_main` | 1 | the 6 policies | 48 | 0.8 h |
+| `t6_compile` | 6 | off, unroll, unroll+internal, each also with `--compile_layers` | 48 | 3.5 h |
+| `roofline` | - | 5 probe launches | 5 | minutes |
+| `work`, `profile` | 1 | one counted update; per-region profile and kernel table | 1 | minutes |
+
+Estimated from the pilot launch durations (T=6: 143 to 309 s; T=2: 71 to 128 s).
+Total about 12 GPU hours; the stages are ordered by value, so stopping early
+still leaves a usable, smaller study. `unroll@kN` means "checkpoint only the
+first N forecast steps" (`--ckpt_unroll_steps N`); the runner audits it exactly
+(N checkpoint blocks, layer executions N times 21 more than a plain pass).
+
+## For Hatim: how to run it
+
+```bash
+cd ~/njord-dphpc && git switch main && git pull           # reference workload
+cd external/njord && git fetch origin && git switch nils && git pull --ff-only
+module load slurm/slurm/23.02.7
+```
+
+1. **Quick check first (a few minutes).** The GPU tools were written without
+   access to a GPU or torch, so run their self-tests before spending hours:
+   ```bash
+   STAGES="selftest env preflight roofline work" sbatch benchmarks/piora_pareto.sbatch
+   ```
+   If `selftest` or `work` fails, send back `slurm-ckpt-pareto-<job>.out`.
+2. **See the plan without a GPU:** `DRY_RUN=1 bash benchmarks/piora_pareto.sbatch`
+3. **The study:** `sbatch benchmarks/piora_pareto.sbatch`. The job limit is 6 h.
+   **Submit the same command again** until it prints `ALL STAGES DONE`.
+   Finished launches are never repeated; an interrupted launch is kept as
+   `<run>.attempt-1` and run again. Do not change `LAUNCHES` between
+   submissions (the runner and the job script both refuse).
+4. Send back the printed `ckpt_pareto_<timestamp>.tar.gz` (allocator snapshots
+   and files over 50 MB are left out and listed in `excluded_from_tarball.txt`).
+
+Notes. A launch that fails or fails its audit is **kept for review** and not
+retried automatically (retrying until it succeeds would bias the result); look
+at its `train.log`, and if it was an infrastructure problem (node hiccup,
+killed process) resubmit with `RETRY_FAILED=1 sbatch benchmarks/piora_pareto.sbatch`;
+the old attempt stays on disk as `<run>.attempt-N`. Out-of-memory launches are
+final: they are a result.
+Do not run other work on the GPU during the study; the `env` stage records
+other processes and clocks.
+
+## After the data: tables and plot
+
+```bash
+python benchmarks/pareto_collect.py --root <unpacked ckpt_pareto folder> --output_dir collected
+```
+
+| File | Content |
+|---|---|
+| `pareto_points.csv` | per (T, variant): mean time and peak memory with 95% CIs, min/max over launches, spread, drift, `frontier_eager` / `frontier_all` (`non_dominated`, `dominated`, `dominated_means_only`) and who dominates |
+| `pareto_ratios.csv` | time and memory ratio vs `off`, paired inside each session, with CIs |
+| `roofline_ceilings.json` | measured peak GB/s and TFLOP/s per kernel, median over launches with CI, plus the best block |
+| `roofline_bounds.json` | for forward/backward/optimizer: counted work, lower-bound time at each measured bandwidth, how far the measured time is from it |
+| `collect_report.txt` | missing, short, failed or imprecise points |
+
+**Building the plot** (the next step, not done yet) should follow the course
+advice: both axes labelled with units (MiB or GiB, ms); 95% intervals as error
+bars on both axes (memory intervals will be tiny, say so); the number of
+launches in the caption; one panel per T; policies with distinct markers and
+**no line between unrelated policies**, a line only through the partial-unroll
+family, where interpolation by k is meaningful; dominated points drawn hollow;
+OOM variants marked at the GPU capacity line instead of omitted; the time
+floor (`off`) and memory floor (`unroll+internal`) as reference lines; the
+roofline bound in its own panel with the measured ceilings, not datasheet
+values; absolute values next to ratios in a table.
+
+## Limits
+
+- One GPU type (A100 80 GB), 1 degree grid, width 1024. The 0.25 degree
+  production run may have a different split between forward and backward.
+- Intervals from 8 launches are approximate (percentile bootstrap); skew and
+  drift are reported so they can be judged. Launches within a session are
+  sequential on one GPU, which is not full independence.
+- `forward_work.py` counts operations PyTorch dispatches in eager mode; it
+  cannot see inside compiled kernels, so the work count uses the eager model.
+  Its byte figure is an estimate (every input read and output written once;
+  gather/scatter rows counted by what they touch).
+- `t6_compile` repeats `off`, `unroll` and `unroll+internal` as references in
+  the same session so ratios stay paired; the collector pools them with the
+  `t6_main` launches for the point estimate and keeps the per-session means in
+  `session_means_ms` for a reproducibility check.
+- Nothing here changes model code. Validated on a CPU-only machine: the
+  runner (variants, audit, resume), the design, the collector and the
+  classification and arithmetic of the two GPU tools. **Not executed:** the
+  torch dispatch counter and the microbenchmarks (their `--selftest` is for
+  the first quick run), and any real GPU launch of the new variants.

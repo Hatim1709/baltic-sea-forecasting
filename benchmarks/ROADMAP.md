@@ -27,6 +27,14 @@ on top of the pinned commit `288164d`.
       stored is about equal everywhere, so keeping regions is the same straight
       line as partial unroll); `unroll` is near-optimal
 
+## In preparation
+
+- [ ] Pareto study (`PARETO.md`): scripts, design and tests are written
+      (variants in the runner, resumable sessions, roofline probe, work
+      counter, collector). Needs Hatim's GPU run (about 12 h in stages,
+      start with the quick check in `PARETO.md`), then the plot.
+      CPU tests only; the two GPU tools are untested on a GPU.
+
 ## Open
 
 - [ ] Final benchmarking with Hatim on Piora (reference workload):
