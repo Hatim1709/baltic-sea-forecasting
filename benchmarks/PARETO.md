@@ -120,16 +120,35 @@ python benchmarks/pareto_collect.py --root <unpacked ckpt_pareto folder> --outpu
 | `roofline_bounds.json` | for forward/backward/optimizer: counted work, lower-bound time at each measured bandwidth, how far the measured time is from it |
 | `collect_report.txt` | missing, short, failed or imprecise points |
 
-**Building the plot** (the next step, not done yet) should follow the course
-advice: both axes labelled with units (MiB or GiB, ms); 95% intervals as error
-bars on both axes (memory intervals will be tiny, say so); the number of
-launches in the caption; one panel per T; policies with distinct markers and
-**no line between unrelated policies**, a line only through the partial-unroll
-family, where interpolation by k is meaningful; dominated points drawn hollow;
-OOM variants marked at the GPU capacity line instead of omitted; the time
-floor (`off`) and memory floor (`unroll+internal`) as reference lines; the
-roofline bound in its own panel with the measured ceilings, not datasheet
-values; absolute values next to ratios in a table.
+**Drawing the plot** (`pareto_plot.py`, tested on CPU data and on the 2026-11
+pilot numbers, not yet on the full study):
+
+```bash
+python benchmarks/pareto_plot.py --points collected/pareto_points.csv \
+    --out_dir plots --table
+```
+
+Writes `pareto.png`, `pareto.pdf` (vector, for the report) and, with
+`--table`, `pareto_table.csv` with the numbers behind every point (absolute
+values, launches, intervals). What it follows from the course advice:
+
+- one panel per rollout length T; both axes labelled with units (GiB, ms);
+- 95% interval bars on both axes (memory bars are tiny; the caption says the
+  interval is over launches, with the launch count);
+- every point labelled directly, and its role is also in the marker, not only
+  the colour: filled blue = on the frontier, hollow blue = tie (better on the
+  means but intervals overlap), grey = dominated with separated intervals;
+- the frontier is a staircase (best time for a given memory budget) through
+  the non-dominated variants only; the only other line is the dashed partial
+  unroll path `off -> unroll@k5 ... k1 -> unroll`, where interpolation by k
+  is meaningful;
+- variants that ran out of memory are listed in the panel, not dropped; the
+  GPU capacity line (`--capacity_gib`, default 80) appears when a point comes
+  close to it.
+
+Not drawn yet: the roofline panel with the measured ceilings and bounds
+(`roofline_ceilings.json`, `roofline_bounds.json`) and the paired-ratio table
+(`pareto_ratios.csv`); both are still to be plotted once real data exists.
 
 ## Limits
 
