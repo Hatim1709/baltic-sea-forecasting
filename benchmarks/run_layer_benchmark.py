@@ -130,6 +130,19 @@ SUMMARY_FIELDS = [
 # ---------------------------------------------------------------- planning
 
 
+TRITON_ASSOC = [
+    "--attention_backend",
+    "triton",
+    "--attention_edge_assoc",
+    "--attention_sender_assoc",
+]
+EFFICIENCY = {
+    # variant: (backend, edge_assoc, sender_assoc, share_latent_independent)
+    "attention-triton-assoc": ("triton", True, True, False),
+    "attention-share-triton-assoc": ("triton", True, True, True),
+}
+
+
 def variant_flags(heads):
     """Extra training arguments of each layer variant."""
     attention = ["--attention_sites", "all", "--attention_heads", str(heads)]
@@ -137,6 +150,12 @@ def variant_flags(heads):
         "default": [],
         "attention-key-value": attention,
         "attention-bias": attention + ["--attention_edge_mode", "bias"],
+        # Exact efficiency options of feat/sparse-attention-all-sites
+        # (benchmarks/attention-efficiency-options.md)
+        "attention-triton-assoc": attention + TRITON_ASSOC,
+        "attention-share-triton-assoc": attention
+        + TRITON_ASSOC
+        + ["--share_latent_independent"],
     }
 
 
@@ -265,6 +284,25 @@ def child(audit_path, checkpointing, argv):
                     model.args, "attention_edge_mode", None
                 ),
                 attention_heads=getattr(model.args, "attention_heads", None),
+                attention_backend=getattr(
+                    model.args, "attention_backend", None
+                ),
+                attention_edge_assoc=bool(
+                    getattr(model.args, "attention_edge_assoc", False)
+                ),
+                attention_sender_assoc=bool(
+                    getattr(model.args, "attention_sender_assoc", False)
+                ),
+                share_latent_independent=bool(
+                    getattr(model.args, "share_latent_independent", False)
+                ),
+                layer_backends=dict(
+                    collections.Counter(
+                        str(getattr(module, "backend", None))
+                        for module in model.modules()
+                        if type(module).__name__ == "BipartiteEdgeAttention"
+                    )
+                ),
                 ar_steps_train=model.args.ar_steps_train,
                 hidden_dim=model.args.hidden_dim,
                 runtime_checkpointing=bool(model.grad_checkpointing),
@@ -377,6 +415,24 @@ def audit_launch(rows, audit, item, steps, measured):
             problems.append(f"attention variant has layers {layers}")
         if audit.get("attention_edge_mode") != mode:
             problems.append(f"edge mode {audit.get('attention_edge_mode')}")
+        backend, edge, sender, share = EFFICIENCY.get(
+            item["variant"], ("scatter", False, False, False)
+        )
+        got = (
+            audit.get("attention_backend") or "scatter",
+            audit.get("attention_edge_assoc", False),
+            audit.get("attention_sender_assoc", False),
+            audit.get("share_latent_independent", False),
+        )
+        if got != (backend, edge, sender, share):
+            problems.append(f"efficiency options {got}, requested "
+                            f"{(backend, edge, sender, share)}")
+        if backend == "triton" and "triton" not in (
+            audit.get("layer_backends") or {}
+        ):
+            problems.append(
+                f"no attention layer uses triton: {audit.get('layer_backends')}"
+            )
     return problems
 
 
