@@ -410,3 +410,21 @@ def test_dry_run_starts_nothing(tmp_path, capsys):
     assert "36 launches, 5+20 updates each" in out
     assert out.count("python -m neural_lam.train_model") == 6
     assert not (tmp_path / "missing").exists()
+
+
+def test_efficiency_variant_is_rejected_without_triton_layers():
+    """A Triton variant whose attention layers fell back to another backend
+    must fail the audit (added for Kolja's efficiency options)."""
+    audit = make_audit("attention-key-value", True)
+    audit.update(
+        attention_backend="triton",
+        attention_edge_assoc=True,
+        attention_sender_assoc=True,
+        share_latent_independent=False,
+        layer_backends={"scatter": 10},
+    )
+    request = item("attention-triton-assoc", True)
+    problems = bench.audit_launch(make_rows(True), audit, request, STEPS, MEASURED)
+    assert any("triton" in problem for problem in problems)
+    audit["layer_backends"] = {"triton": 10}
+    assert bench.audit_launch(make_rows(True), audit, request, STEPS, MEASURED) == []

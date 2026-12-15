@@ -815,7 +815,9 @@ def parse_args(argv=None):
     parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--measured", type=int, default=20)
     parser.add_argument("--heads", type=int, default=4)
-    parser.add_argument("--variants", nargs="+", choices=names, default=names)
+    # Kolja's efficiency variants are opt-in, so the default sweep is unchanged
+    default = [n for n in names if n not in EFFICIENCY]
+    parser.add_argument("--variants", nargs="+", choices=names, default=default)
     parser.add_argument(
         "--checkpointing",
         nargs="+",
