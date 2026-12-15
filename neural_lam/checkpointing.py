@@ -14,6 +14,15 @@ Where checkpoints can be placed
 * ``unroll``   -- around one whole forecast step (this existed before, see
   ``ARModel.unroll_ckpt_func``). The memory kept between steps is small, but
   while one step is recomputed all of its internal values exist at once.
+* ``latent``   -- like ``unroll``, but every forecast step is cut into TWO
+  checkpointed blocks at the latent variable of GraphEFM: block 1 is the
+  encoder (embeddings + encoder, ending in the mean and standard deviation of
+  the latent distribution), block 2 is everything after it (decoder, prior,
+  likelihood, KL). Only the small latent mean/std tensors pass between the
+  blocks. Backward recomputes and frees one block at a time, so the peak is
+  one block's internals instead of the whole step's. The extra price is that
+  the embedding of the static graph features is computed in both blocks.
+  Only models with a latent split (GraphEFM) support it.
 * ``internal`` -- around every single GNN layer (``InteractionNet``,
   ``PropagationNet``, ``FlexibleNet``). Only the inputs/outputs of each layer
   are kept, so the peak is the size of ONE layer's internals, at the price of
@@ -30,6 +39,10 @@ Policies (the value of ``--ckpt_policy``)
 ``internal``         Per-GNN-layer checkpointing only.
 ``unroll+internal``  Both, nested. Smallest memory, but the forward pass is
                      recomputed twice, so the slowest.
+``latent``           Step-level checkpointing with the two-block latent cut
+                     (see above). Same recomputation as ``unroll``, lower peak.
+``latent+internal``  Latent cut with per-layer checkpoints nested inside.
+``latent+selective`` Latent cut with selective layers nested inside.
 ``selective``        Like ``internal``, but with *selective* activation
                      checkpointing (SAC, PyTorch >= 2.5): inside each GNN layer
                      the outputs of the expensive matrix multiplications (the
@@ -63,6 +76,9 @@ CKPT_POLICIES = (
     "unroll+internal",
     "selective",
     "unroll+selective",
+    "latent",
+    "latent+internal",
+    "latent+selective",
 )
 # Value of a layer's ``ckpt_inner`` switch for selective checkpointing
 # (plain True means ordinary full per-layer checkpointing)
@@ -76,6 +92,12 @@ _FIXED_POLICIES = {
     "unroll+internal": (True, True),
     "selective": (False, SELECTIVE),
     "unroll+selective": (True, SELECTIVE),
+    # The latent cut is step-level checkpointing with two blocks per step, so
+    # the first switch is True as for "unroll"; uses_latent_split tells the
+    # model to cut the step.
+    "latent": (True, False),
+    "latent+internal": (True, True),
+    "latent+selective": (True, SELECTIVE),
 }
 
 
@@ -101,6 +123,11 @@ def policy_flags(policy, force_unroll, ar_steps_train):
     return _FIXED_POLICIES[policy]
 
 
+def uses_latent_split(policy):
+    """Whether a policy cuts each checkpointed step in two at the latent"""
+    return policy.startswith("latent")
+
+
 def step_is_checkpointed(step, unroll_steps):
     """
     Whether forecast step ``step`` is a checkpointed block when step-level
@@ -116,7 +143,8 @@ def step_is_checkpointed(step, unroll_steps):
 #   layer_calls   executions of a GNN layer's computation, including those
 #                 repeated during backward (recomputation)
 #   layer_blocks  per-layer checkpoint blocks started in a forward pass
-#   unroll_blocks per-step checkpoint blocks started in a forward pass
+#   unroll_blocks step-level checkpoint blocks started in a forward pass (one
+#                 per checkpointed step; two per step with the latent cut)
 _COUNTS = {"layer_calls": 0, "layer_blocks": 0, "unroll_blocks": 0}
 
 
@@ -139,6 +167,16 @@ def count_layer_call():
 def count_unroll_block():
     """Called each time a forecast step is started as a checkpointed block"""
     _COUNTS["unroll_blocks"] += 1
+
+
+def run_step_block(func, *args):
+    """
+    Call func(*args) as one step-level checkpointed block (non-reentrant, as
+    in ARModel.unroll_ckpt_func) and count it. The latent cut calls this twice
+    per forecast step.
+    """
+    count_unroll_block()
+    return torch.utils.checkpoint.checkpoint(func, *args, use_reentrant=False)
 
 
 def internal_active(module):

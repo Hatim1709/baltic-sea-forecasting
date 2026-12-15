@@ -18,7 +18,15 @@ memory/time Pareto plot (in progress).
 | `selective` | per layer, matmul results kept (PyTorch SAC) | 1.76x, +6.2 GiB per step |
 | `unroll+internal` | both, nested | memory floor (13.7 GiB at T=2) for about 2.4x time; T=2 only so far |
 | `unroll+selective` | both, nested | dominated (2.57x, no lower peak); see RESULTS.md |
+| `latent` | each forecast step in two blocks, cut at the latent (encoder, then decoder + prior + KL); GraphEFM only | not measured yet (prediction: lower peak than `unroll`, about the same time) |
+| `latent+internal`, `latent+selective` | latent cut with per-layer checkpoints nested | not measured yet |
 | `auto` (default) | as before our changes (`unroll` if more than one step) | |
+
+The basic switches are therefore `unroll`, `internal`, `selective`, `latent`
+and their combinations (`unroll+internal`, `latent+selective`, ...);
+`--ckpt_unroll_steps K` (partial unroll, label `@kK`) limits step-level
+checkpointing, `unroll` or `latent`, to the first K steps. `latent` replaces
+`unroll` (both are step-level), so `unroll+latent` does not exist.
 
 The benchmark runner accepts variant labels: `unroll@k3` (checkpoint only the
 first 3 steps, `--ckpt_unroll_steps 3`) and a `+compile` suffix

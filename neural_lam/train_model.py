@@ -682,7 +682,11 @@ def main(input_args=None):
         "unroll+internal: both, nested; selective: per GNN layer, but keep "
         "the matrix-multiplication results and recompute only cheap "
         "operations (selective checkpointing); unroll+selective: step-level "
-        "plus selective layers (default: auto)",
+        "plus selective layers; latent: like unroll, but each step is cut "
+        "into two checkpointed blocks at the latent variable (encoder | "
+        "decoder, GraphEFM only; meant to lower the peak below unroll's); "
+        "latent+internal and latent+selective: the same with per-layer "
+        "checkpoints nested (default: auto)",
     )
     parser.add_argument(
         "--ckpt_unroll_steps",
@@ -993,6 +997,9 @@ def main(input_args=None):
         "unroll",
         "unroll+internal",
         "unroll+selective",
+        "latent",
+        "latent+internal",
+        "latent+selective",
     ), (
         "--grad_checkpointing (checkpoint every unroll step) contradicts "
         f"--ckpt_policy {args.ckpt_policy}"

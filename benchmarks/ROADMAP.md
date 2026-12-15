@@ -42,8 +42,13 @@ on top of the pinned commit `288164d`.
       `--compile_layers` at d=1024 with `off`/`unroll`/`unroll+internal`,
       and the GPU operation profile (`KERNELS_ONLY=1`: why is forward about
       3.5x slower than backward?)
-- [ ] Split the step at the latent (two checkpoint blocks): predicted lower
-      peak at unchanged time; not implemented
+- [ ] Split the step at the latent (two checkpoint blocks): implemented as
+      `--ckpt_policy latent|latent+internal|latent+selective` (2026-12-15);
+      equality tests written, not yet run (no torch where it was written);
+      peak and time not yet measured. Predicted: lower peak than `unroll` at
+      about the same time (the embeddings of the static graph are computed in
+      both blocks, a small extra cost). Measure with
+      `run_ckpt_policy_benchmark.py --policies unroll latent latent@k3 ...`
 - [ ] Fewer fp32 casts (32% of saved memory is fp32): check accuracy impact
 - [ ] Whole-model `torch.compile` (with a memory budget): untested
 - [ ] Multi-GPU: recompute vs. storing halo data on a partitioned mesh;

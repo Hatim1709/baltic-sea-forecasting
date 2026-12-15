@@ -42,6 +42,9 @@ PER_STEP = 8  # layer executions per forecast step in the fake program
         ("off+compile", ("off", None, True)),
         ("unroll@k2+compile", ("unroll", 2, True)),
         ("unroll+internal+compile", ("unroll+internal", None, True)),
+        ("latent", ("latent", None, False)),
+        ("latent@k2", ("latent", 2, False)),
+        ("latent+internal+compile", ("latent+internal", None, True)),
     ],
 )
 def test_parse_variant(label, expected):
@@ -90,9 +93,12 @@ def rows_for(policy, steps, counts, measured=3):
                 "step_ms": "10",
                 "allocated_mib": "1",
                 "reserved_mib": "1",
-                "checkpointing": str(base.startswith("unroll")),
+                "checkpointing": str(base.startswith(("unroll", "latent"))),
                 "ckpt_policy": base,
-                "internal_ckpt": "False",
+                "internal_ckpt": {
+                    "latent+internal": "True",
+                    "latent+selective": "selective",
+                }.get(base, "False"),
                 **{k: str(v) for k, v in counts.items()},
             }
         )
@@ -338,3 +344,54 @@ def test_reference_check_ignores_study_flags(tmp_path):
     for label in ("off", "unroll@k1+compile"):
         same, report = bench.check_reference(module, Args, label)
         assert same, report
+
+
+# ------------------------------------------------------- latent cut policies
+
+
+@pytest.mark.parametrize(
+    "policy, calls_factor, block_factor",
+    [("latent", 2, 0), ("latent+internal", 3, 2), ("latent+selective", 3, 2)],
+)
+def test_latent_audit_expects_two_step_blocks_per_step(
+    policy, calls_factor, block_factor
+):
+    steps, n = 3, PER_STEP * 3
+    counts = {
+        "layer_calls": calls_factor * n,
+        "layer_blocks": block_factor * n,
+        "unroll_blocks": 2 * steps,
+    }
+    _, got, problems = bench.audit_launch(
+        rows_for(policy, steps, counts), {"policy": policy}, 1024, steps, 3
+    )
+    assert problems == []
+    assert bench.infer_layer_executions(policy, got, steps)[0] == n
+    # One block per step is what plain unroll would show: not the latent cut
+    wrong = dict(counts, unroll_blocks=steps)
+    _, _, problems = bench.audit_launch(
+        rows_for(policy, steps, wrong), {"policy": policy}, 1, steps, 3
+    )
+    assert problems
+
+
+@pytest.mark.parametrize("steps, k", [(6, 1), (6, 3), (4, 2)])
+def test_partial_latent_audit(steps, k):
+    n = PER_STEP * steps
+    counts = {
+        "layer_calls": n + k * PER_STEP,
+        "layer_blocks": 0,
+        "unroll_blocks": 2 * k,
+    }
+    label = f"latent@k{k}"
+    _, got, problems = bench.audit_launch(
+        rows_for(label, steps, counts), {"policy": label}, 1024, steps, 3
+    )
+    assert problems == []
+    assert bench.infer_layer_executions(label, got, steps)[0] == n
+
+
+def test_training_args_carry_latent_policy():
+    args = bench.training_args(1024, 6, "latent@k2", 20)
+    assert args[args.index("--ckpt_policy") + 1] == "latent"
+    assert args[args.index("--ckpt_unroll_steps") + 1] == "2"

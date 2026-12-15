@@ -1,4 +1,5 @@
 # Standard library
+from functools import partial
 from typing import Union
 
 # Third-party
@@ -8,7 +9,7 @@ import torch.nn as nn
 import wandb
 
 # First-party
-from neural_lam import metrics, utils, vis
+from neural_lam import checkpointing, metrics, utils, vis
 
 # Local
 from ..config import NeuralLAMConfig
@@ -25,6 +26,10 @@ class GraphEFM(ARProbModel):
     """
     Graph-based Ensemble Forecasting Model
     """
+
+    # The encoder/decoder split at the latent variable allows the checkpoint
+    # policies "latent", "latent+internal" and "latent+selective"
+    supports_latent_split = True
 
     def __init__(
         self,
@@ -532,53 +537,15 @@ class GraphEFM(ARProbModel):
             interior_emb, boundary_forcing, atmosphere_forcing
         )
 
-    def embedd_all(
-        self,
-        prev_state,
-        prev_prev_state,
-        forcing,
-        boundary_forcing,
-        atmosphere_forcing,
-    ):
+    def _embedd_graph(self, batch_size):
         """
-        embed all node and edge representations
-
-        prev_state: (B, num_grid_nodes, feature_dim), X_t
-        prev_prev_state: (B, num_grid_nodes, feature_dim), X_{t-1} (None if
-            input_steps==1)
-        forcing: (B, num_grid_nodes, forcing_dim)
-        boundary_forcing: (B, num_boundary_nodes, boundary_dim)
-        atmosphere_forcing: (B, num_atmosphere_nodes, atmosphere_dim)
+        Embed the static graph features (nodes and edges of the mesh and the
+        grid-mesh connections). Does not depend on the state, so it is shared
+        by every part of a forecast step.
 
         Returns:
-        grid_emb: (B, num_grid_nodes, d_h)
-        interior_emb: (B, num_interior_nodes, d_h)
         graph_embedding: dict with entries of shape (B, *, d_h)
         """
-        batch_size = prev_state.shape[0]
-        interior_input_list = [prev_state]
-        if prev_prev_state is not None:
-            interior_input_list.append(prev_prev_state)
-        interior_input_list.extend(
-            [
-                forcing,
-                self.expand_to_batch(self.grid_static_features, batch_size),
-            ]
-        )
-        if self.concat_atmosphere:
-            interior_input_list.append(atmosphere_forcing)
-        interior_features = torch.cat(interior_input_list, dim=-1)
-
-        # Embed all features
-        interior_emb = self.interior_embedder(
-            interior_features
-        )  # (B, num_interior_nodes, d_h)
-
-        full_grid_emb = self._add_optional_grid_embeddings(
-            interior_emb, boundary_forcing, atmosphere_forcing
-        )
-
-        # Graph embedding
         graph_emb = {
             "g2m": self.expand_to_batch(
                 self.g2m_embedder(self.g2m_features), batch_size
@@ -628,6 +595,56 @@ class GraphEFM(ARProbModel):
                 self.m2m_embedder(self.m2m_features), batch_size
             )  # (B, M_m2m, d_h)
 
+        return graph_emb
+
+    def embedd_all(
+        self,
+        prev_state,
+        prev_prev_state,
+        forcing,
+        boundary_forcing,
+        atmosphere_forcing,
+    ):
+        """
+        embed all node and edge representations
+
+        prev_state: (B, num_grid_nodes, feature_dim), X_t
+        prev_prev_state: (B, num_grid_nodes, feature_dim), X_{t-1} (None if
+            input_steps==1)
+        forcing: (B, num_grid_nodes, forcing_dim)
+        boundary_forcing: (B, num_boundary_nodes, boundary_dim)
+        atmosphere_forcing: (B, num_atmosphere_nodes, atmosphere_dim)
+
+        Returns:
+        grid_emb: (B, num_grid_nodes, d_h)
+        interior_emb: (B, num_interior_nodes, d_h)
+        graph_embedding: dict with entries of shape (B, *, d_h)
+        """
+        batch_size = prev_state.shape[0]
+        interior_input_list = [prev_state]
+        if prev_prev_state is not None:
+            interior_input_list.append(prev_prev_state)
+        interior_input_list.extend(
+            [
+                forcing,
+                self.expand_to_batch(self.grid_static_features, batch_size),
+            ]
+        )
+        if self.concat_atmosphere:
+            interior_input_list.append(atmosphere_forcing)
+        interior_features = torch.cat(interior_input_list, dim=-1)
+
+        # Embed all features
+        interior_emb = self.interior_embedder(
+            interior_features
+        )  # (B, num_interior_nodes, d_h)
+
+        full_grid_emb = self._add_optional_grid_embeddings(
+            interior_emb, boundary_forcing, atmosphere_forcing
+        )
+
+        graph_emb = self._embedd_graph(batch_size)
+
         return full_grid_emb, interior_emb, graph_emb
 
     def compute_step_loss(
@@ -647,10 +664,7 @@ class GraphEFM(ARProbModel):
         boundary_forcing: (B, num_boundary_nodes, d_boundary)
         atmosphere_forcing: (B, num_atmosphere_nodes, d_atmosphere)
         """
-        prev_state = prev_states[:, -1]
-        prev_prev_state = (
-            prev_states[:, 0] if prev_states.shape[1] > 1 else None
-        )
+        prev_state, prev_prev_state = self._split_prev_states(prev_states)
         # embed all features
         grid_prev_emb, grid_prev_interior_emb, graph_emb = self.embedd_all(
             prev_state,
@@ -674,6 +688,45 @@ class GraphEFM(ARProbModel):
             grid_current_emb, graph_emb=graph_emb
         )  # Gaussian, (B, num_mesh_nodes, d_latent)
 
+        return self._likelihood_and_kl(
+            var_dist,
+            prev_state,
+            current_state,
+            grid_prev_emb,
+            grid_prev_interior_emb,
+            graph_emb,
+        )
+
+    @staticmethod
+    def _split_prev_states(prev_states):
+        """
+        prev_states: (B, input_steps, num_grid_nodes, d_features)
+
+        Returns X_t and X_{t-1} (None if input_steps==1), each
+        (B, num_grid_nodes, d_features)
+        """
+        prev_state = prev_states[:, -1]
+        prev_prev_state = (
+            prev_states[:, 0] if prev_states.shape[1] > 1 else None
+        )
+        return prev_state, prev_prev_state
+
+    def _likelihood_and_kl(
+        self,
+        var_dist,
+        prev_state,
+        current_state,
+        grid_prev_emb,
+        grid_prev_interior_emb,
+        graph_emb,
+    ):
+        """
+        Second half of compute_step_loss, everything from the latent
+        distribution on: sample, decoder, likelihood, prior and KL.
+
+        Returns:
+        likelihood_term: (B,), kl_term: (B,) or None, pred_mean, pred_std
+        """
         # Compute likelihood
         last_state = prev_state
         likelihood_term, pred_mean, pred_std = self.estimate_likelihood(
@@ -700,6 +753,101 @@ class GraphEFM(ARProbModel):
             kl_term = None  # Set to None to crash if erroneously used
 
         return likelihood_term, kl_term, pred_mean, pred_std
+
+    def _encode_step(
+        self,
+        prev_states,
+        current_state,
+        forcing_features,
+        boundary_forcing,
+        atmosphere_forcing,
+    ):
+        """
+        First block of the latent cut (--ckpt_policy latent): the encoder of
+        compute_step_loss, up to the variational latent distribution.
+
+        Same arguments as compute_step_loss.
+
+        Returns:
+        latent_mean, latent_std: each (B, num_mesh_nodes, d_latent)
+        """
+        prev_state, prev_prev_state = self._split_prev_states(prev_states)
+        # The encoder only needs the static graph embeddings, not the
+        # embedding of the previous grid state
+        graph_emb = self._embedd_graph(prev_state.shape[0])
+        grid_current_emb = self.embedd_current(
+            prev_state,
+            prev_prev_state,
+            forcing_features,
+            boundary_forcing,
+            atmosphere_forcing,
+            current_state,
+        )
+        var_dist = self.encoder(grid_current_emb, graph_emb=graph_emb)
+        return var_dist.loc, var_dist.scale
+
+    def _decode_step(
+        self,
+        latent_mean,
+        latent_std,
+        prev_states,
+        current_state,
+        forcing_features,
+        boundary_forcing,
+        atmosphere_forcing,
+    ):
+        """
+        Second block of the latent cut: everything after the encoder. The
+        latent sample is drawn here, so replaying this block in backward
+        draws the same noise (checkpointing restores the RNG state).
+
+        Same results as the second half of compute_step_loss.
+        """
+        prev_state, prev_prev_state = self._split_prev_states(prev_states)
+        grid_prev_emb, grid_prev_interior_emb, graph_emb = self.embedd_all(
+            prev_state,
+            prev_prev_state,
+            forcing_features,
+            boundary_forcing,
+            atmosphere_forcing,
+        )
+        var_dist = torch.distributions.Normal(latent_mean, latent_std)
+        return self._likelihood_and_kl(
+            var_dist,
+            prev_state,
+            current_state,
+            grid_prev_emb,
+            grid_prev_interior_emb,
+            graph_emb,
+        )
+
+    def compute_step_loss_latent_split(
+        self,
+        prev_states,
+        current_state,
+        forcing_features,
+        boundary_forcing,
+        atmosphere_forcing,
+    ):
+        """
+        compute_step_loss as two checkpointed blocks cut at the latent
+        distribution (policy "latent", see checkpointing.py). Gives the same
+        values and gradients; only the memory held during backward differs:
+        one block's internals at a time instead of the whole step's.
+        """
+        step_inputs = (
+            prev_states,
+            current_state,
+            forcing_features,
+            boundary_forcing,
+            atmosphere_forcing,
+        )
+        latent_mean, latent_std = checkpointing.run_step_block(
+            self._encode_step, *step_inputs
+        )
+        return checkpointing.run_step_block(
+            self._decode_step, latent_mean, latent_std, *step_inputs
+        )
 
     def estimate_likelihood(
         self,
@@ -797,6 +945,14 @@ class GraphEFM(ARProbModel):
         for i in range(pred_steps):
             target_state = target_states[:, i]  # (B, num_grid_nodes, d_state)
 
+            if self.ckpt_latent and self.step_checkpoint_active(i):
+                # Policy "latent": two checkpointed blocks cut at the latent
+                step_loss_func = self.compute_step_loss_latent_split
+            else:
+                step_loss_func = partial(
+                    self.unroll_ckpt_func, self.compute_step_loss, step=i
+                )
+
             if self.input_steps >= 2:
                 prev_states_stacked = torch.stack(
                     (prev_prev_state, prev_state), dim=1
@@ -810,14 +966,12 @@ class GraphEFM(ARProbModel):
                 loss_kl_term,
                 pred_mean,
                 pred_std,
-            ) = self.unroll_ckpt_func(
-                self.compute_step_loss,
+            ) = step_loss_func(
                 prev_states_stacked,
                 target_state,
                 forcing[:, i],
                 boundary_forcing[:, i],
                 atmosphere_forcing[:, i],
-                step=i,
             )
             # (B,), (B,), (B, num_grid_nodes, d_state),
             # pred_std is (B, num_grid_nodes, d_state) or (d_state)

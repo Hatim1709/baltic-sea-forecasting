@@ -64,7 +64,11 @@ POLICIES = ("off", "unroll", "internal", "unroll+internal")
 # --policies. They recompute the same layers as the full variants (the
 # counters are identical); what differs is which operations are recomputed.
 SELECTIVE_POLICIES = ("selective", "unroll+selective")
-ALL_POLICIES = POLICIES + SELECTIVE_POLICIES
+# Latent cut (GraphEFM only): step-level checkpointing in two blocks per step,
+# encoder | decoder. Same layer recomputation as the unroll counterparts, so
+# layer_calls/layer_blocks are identical; unroll_blocks counts 2 per step.
+LATENT_POLICIES = ("latent", "latent+internal", "latent+selective")
+ALL_POLICIES = POLICIES + SELECTIVE_POLICIES + LATENT_POLICIES
 COMPILE_SUFFIX = "+compile"
 WARMUP = 5  # fixed in StepMeasurements (train_model.py)
 
@@ -77,6 +81,7 @@ def parse_variant(label):
       "unroll"             policy only
       "unroll@k3"          step checkpointing for the FIRST 3 forecast steps
                            only (--ckpt_unroll_steps 3); needs base "unroll"
+                           or "latent" ("latent@k3")
       "off+compile"        policy with --compile_layers
       "unroll@k3+compile"  both
     Returns {"base": str, "k": int or None, "compile": bool}. Raises
@@ -95,10 +100,10 @@ def parse_variant(label):
                 f"'{label}': @k needs a whole number of steps >= 1"
             )
         k = int(digits)
-        if text != "unroll":
+        if text not in ("unroll", "latent"):
             raise ValueError(
                 f"'{label}': partial step checkpointing (@k) is only "
-                "defined for the base policy 'unroll'"
+                "defined for the base policies 'unroll' and 'latent'"
             )
     if text not in ALL_POLICIES:
         raise ValueError(
@@ -342,6 +347,8 @@ def infer_layer_executions(policy, counts, forecast_steps):
       unroll           layer_calls = 2N     blocks 0           unroll = steps
       internal         layer_calls = 2N     blocks N           unroll 0
       unroll+internal  layer_calls = 3N     blocks 2N          unroll = steps
+      latent           as unroll, but unroll_blocks = 2 * steps (two per step)
+      latent+internal  as unroll+internal, unroll_blocks = 2 * steps
     (A checkpointed region is executed once in the forward pass and once more
     when backward needs its internals; nested regions repeat the inner one.)
     """
@@ -365,8 +372,12 @@ def infer_layer_executions(policy, counts, forecast_steps):
         problems = []
         if blocks != 0:
             problems.append(f"layer_blocks={blocks}, expected 0")
-        if unrolls != k:
-            problems.append(f"unroll_blocks={unrolls}, expected {k}")
+        # The latent cut starts two blocks per checkpointed step
+        blocks_per_step = 2 if variant["base"] == "latent" else 1
+        if unrolls != blocks_per_step * k:
+            problems.append(
+                f"unroll_blocks={unrolls}, expected {blocks_per_step * k}"
+            )
         return n, problems
     divisor, block_factor, unroll_expected = {
         "off": (1, 0, 0),
@@ -375,6 +386,10 @@ def infer_layer_executions(policy, counts, forecast_steps):
         "unroll+internal": (3, 2, forecast_steps),
         "selective": (2, 1, 0),
         "unroll+selective": (3, 2, forecast_steps),
+        # two step-level blocks per step (encoder, decoder), same layer runs
+        "latent": (2, 0, 2 * forecast_steps),
+        "latent+internal": (3, 2, 2 * forecast_steps),
+        "latent+selective": (3, 2, 2 * forecast_steps),
     }[variant["base"]]
     problems = []
     if calls % divisor or calls == 0:
@@ -429,13 +444,15 @@ def audit_launch(rows, item, width, steps, measured):
     base = parse_variant(policy)["base"]
     if any(row["ckpt_policy"] != base for row in rows):
         problems.append("recorded ckpt_policy differs from the requested one")
-    want_unroll = base.startswith("unroll")
+    want_unroll = base.startswith(("unroll", "latent"))
     # Recorded per-layer mode: "True", "False" or "selective"
     want_internal = {
         "internal": "True",
         "unroll+internal": "True",
         "selective": "selective",
         "unroll+selective": "selective",
+        "latent+internal": "True",
+        "latent+selective": "selective",
     }.get(base, "False")
     if any((row["checkpointing"] == "True") != want_unroll for row in rows):
         problems.append("step-level checkpointing flag does not match policy")
@@ -998,7 +1015,7 @@ def parse_args(argv=None):
         default=list(POLICIES),
         metavar="VARIANT",
         help="policies to compare; each may carry extras: unroll@k3 "
-        "(checkpoint the first 3 steps only), off+compile "
+        "(checkpoint the first 3 steps only; also latent@k3), off+compile "
         "(--compile_layers). Plain policies: " + ", ".join(ALL_POLICIES),
     )
     parser.add_argument(

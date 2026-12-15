@@ -402,8 +402,39 @@ class ARModel(pl.LightningModule):
             self.args.grad_checkpointing,
             ar_steps_train,
         )
+        if (
+            checkpointing.uses_latent_split(self.ckpt_policy)
+            and not self.supports_latent_split
+        ):
+            raise ValueError(
+                f"--ckpt_policy {self.ckpt_policy} cuts each step at the "
+                f"latent variable, which {type(self).__name__} does not "
+                "have; use unroll, internal or selective instead"
+            )
         self.grad_checkpointing = unroll
+        # Whether checkpointed steps are cut in two at the latent (GraphEFM)
+        self.ckpt_latent = checkpointing.uses_latent_split(self.ckpt_policy)
         checkpointing.set_internal_checkpointing(self, internal)
+
+    # Models with an encoder/decoder split at a latent variable set this and
+    # implement the latent cut (see checkpointing.py, policy "latent")
+    supports_latent_split = False
+    ckpt_latent = False
+
+    def step_checkpoint_active(self, step=None):
+        """Whether forecast step `step` currently runs as a checkpointed block
+
+        Needs step-level checkpointing on, training mode, recording of
+        gradients and the step being among the first --ckpt_unroll_steps.
+        """
+        return (
+            self.grad_checkpointing
+            and self.training
+            and torch.is_grad_enabled()
+            and checkpointing.step_is_checkpointed(
+                step, self.ckpt_unroll_steps
+            )
+        )
 
     def unroll_ckpt_func(self, func, *args, step=None):
         """Run one unroll step, optionally with gradient checkpointing.
@@ -417,18 +448,8 @@ class ARModel(pl.LightningModule):
         backward, so it is skipped during validation/test and under
         torch.no_grad(), where it would only add bookkeeping overhead.
         """
-        if (
-            self.grad_checkpointing
-            and self.training
-            and torch.is_grad_enabled()
-            and checkpointing.step_is_checkpointed(
-                step, self.ckpt_unroll_steps
-            )
-        ):
-            checkpointing.count_unroll_block()
-            return torch.utils.checkpoint.checkpoint(
-                func, *args, use_reentrant=False
-            )
+        if self.step_checkpoint_active(step):
+            return checkpointing.run_step_block(func, *args)
         return func(*args)
 
     def prepare_clamping_params(
