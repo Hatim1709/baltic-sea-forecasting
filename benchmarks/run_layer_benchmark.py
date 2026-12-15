@@ -345,6 +345,14 @@ def child(audit_path, checkpointing, argv):
         # The timing callback finishes before this one reads the loss
         callbacks.append(Audit())
         kwargs["callbacks"] = callbacks
+        # Some implementation branches hard-code deterministic=True, which
+        # makes an update about 4 times slower (findings log, F-048) and
+        # penalises PyTorch's scatter kernels but not Triton's atomics.
+        # "keep" leaves the entry point's own setting.
+        wanted = os.environ.get("LAYER_BENCH_DETERMINISTIC", "keep")
+        if wanted in ("on", "off"):
+            kwargs["deterministic"] = wanted == "on"
+        report["trainer_deterministic"] = kwargs.get("deterministic")
         original_init(self, *args, **kwargs)
 
     pl.Trainer.__init__ = audited_init
@@ -400,6 +408,15 @@ def audit_launch(rows, audit, item, steps, measured):
             f"expected {expected_calls}"
         )
 
+    wanted = item.get("deterministic", "keep")
+    if wanted in ("on", "off") and audit.get("trainer_deterministic") != (
+        wanted == "on"
+    ):
+        problems.append(
+            f"deterministic {audit.get('trainer_deterministic')}, "
+            f"requested {wanted}"
+        )
+
     layers = audit.get("gnn_layers") or {}
     original = sum(
         layers.get(n, 0)
@@ -413,7 +430,10 @@ def audit_launch(rows, audit, item, steps, measured):
         mode = "bias" if item["variant"].endswith("bias") else "key_value"
         if original or not attention:
             problems.append(f"attention variant has layers {layers}")
-        if audit.get("attention_edge_mode") != mode:
+        # Branches without --attention_edge_mode (e.g. Kolja's f99f655) only
+        # have key-value attention, recorded as None
+        edge_mode = audit.get("attention_edge_mode") or "key_value"
+        if edge_mode != mode:
             problems.append(f"edge mode {audit.get('attention_edge_mode')}")
         backend, edge, sender, share = EFFICIENCY.get(
             item["variant"], ("scatter", False, False, False)
@@ -684,6 +704,7 @@ def run_launch(item, args, session):
     )
     env.setdefault("WANDB_MODE", "offline")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["LAYER_BENCH_DETERMINISTIC"] = args.deterministic
 
     record = dict.fromkeys(LAUNCH_FIELDS)
     record.update(
@@ -833,6 +854,13 @@ def parse_args(argv=None):
     parser.add_argument(
         "--timeout", type=int, default=900, help="seconds per launch"
     )
+    parser.add_argument(
+        "--deterministic",
+        choices=("keep", "on", "off"),
+        default="keep",
+        help="pl.Trainer(deterministic=...) of every launch; keep: the "
+        "entry point's own setting (default)",
+    )
     parser.add_argument("--keep_checkpoints", action="store_true")
     parser.add_argument("--dry_run", action="store_true")
     parser.add_argument(
@@ -848,6 +876,8 @@ def main(argv=None):
     switches = [name == "on" for name in args.checkpointing]
     cells = [(v, c) for v in args.variants for c in switches]
     plan = build_plan(args.variants, switches, args.repeats, args.seed)
+    for item in plan:
+        item["deterministic"] = args.deterministic
 
     if args.dry_run:
         print(f"{len(plan)} launches, {WARMUP}+{args.measured} updates each:")

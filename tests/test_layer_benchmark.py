@@ -428,3 +428,19 @@ def test_efficiency_variant_is_rejected_without_triton_layers():
     assert any("triton" in problem for problem in problems)
     audit["layer_backends"] = {"triton": 10}
     assert bench.audit_launch(make_rows(True), audit, request, STEPS, MEASURED) == []
+
+
+def test_deterministic_request_is_audited():
+    request = item("default", True)
+    request["deterministic"] = "off"
+    audit = make_audit("default", True, trainer_deterministic=True)
+    problems = bench.audit_launch(make_rows(True), audit, request, STEPS, MEASURED)
+    assert any("deterministic" in problem for problem in problems)
+    audit["trainer_deterministic"] = False
+    assert bench.audit_launch(make_rows(True), audit, request, STEPS, MEASURED) == []
+
+
+def test_missing_edge_mode_counts_as_key_value():
+    audit = make_audit("attention-key-value", True, attention_edge_mode=None)
+    request = item("attention-key-value", True)
+    assert bench.audit_launch(make_rows(True), audit, request, STEPS, MEASURED) == []
