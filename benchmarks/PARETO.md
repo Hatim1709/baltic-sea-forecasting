@@ -1,5 +1,10 @@
 # Memory/time Pareto study
 
+**Status 2026-12-16: the study has been run** (Piora, 15 to 16 December;
+results, plot and problems in `results/piora_2026-12-15_pareto/`). The summary
+per policy is in `POLICIES.md`. The instructions below are kept to reproduce or
+extend it (for example with `latent`).
+
 **Question.** Is `unroll` (checkpoint every forecast step) close to optimal, in
 the sense that a clearly faster policy needs much more memory, and a clearly
 smaller one costs much more time?
@@ -25,13 +30,14 @@ both axes, plus the bounds that explain *why* the frontier looks as it does.
 It is a **systems result for this model, GPU and graph (1 degree, width 1024,
 A100 80 GB)**, not a proof, and says nothing about forecast quality.
 
-**Finding to keep in mind before writing it up.** In the pilot data
-(`results/piora_2026-11-20`, T=2), `unroll` is *not* on the frontier:
-`internal` used about 1.7 GiB less and was about 1% faster. `unroll` becomes
-the memory floor only for T of about 4 and more, where `internal` grows by
-3.6 GiB per step. So the honest statement is "optimal for rollouts of four or
-more steps", and the study includes T=1, 2 and 6 to show where the frontier
-changes.
+**Outcome (2026-12-15).** "`unroll` is optimal" does not hold as stated. At
+T=1 `unroll` is dominated (it saves almost nothing); at T=2 it ties with
+`internal` on memory; at every T the nested `unroll+internal` is the memory
+floor (13 to 14 GiB) for 2.5x time; and `unroll` with the last step left
+uncheckpointed (`unroll@k(T-1)`) is faster at the same memory
+(`LAST_STEP.md`). What the data support: below about 18 GiB memory costs time
+steeply (4.6 GiB for 3.9 s at T=6), above it every extra step kept stored
+buys about 570 ms per 10.7 GiB, along a straight line from `unroll` to `off`.
 
 ## How the lecture material is used
 

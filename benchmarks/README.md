@@ -3,23 +3,25 @@
 Gradient checkpointing for Njord (GraphEFM): which policy gives the best
 memory/time trade-off, and is more effort than plain `unroll` worth it?
 
-**Read first:** `REPORT_2026-11-26.md` (conclusion, profiling) and
-`RESULTS.md` (policy comparison on the A100). `ROADMAP.md` lists what is done
-and what is open. `PARETO.md` describes the study that produces the
-memory/time Pareto plot (in progress).
+**Read first:** `POLICIES.md` (every policy in one page: idea and main
+results), `LAST_STEP.md` (why the last forecast step needs no checkpoint),
+then `REPORT_2026-11-26.md` (profiling) and `RESULTS.md` (first A100 study).
+`ROADMAP.md` lists what is done and what is open. `PARETO.md` describes the
+Pareto study (run 15 to 16 December 2026, results in
+`results/piora_2026-12-15_pareto/`).
 
 ## Policies (`--ckpt_policy`, `neural_lam/checkpointing.py`)
 
 | policy | what is recomputed in backward | measured (A100, d=1024, T=2..6) |
 |---|---|---|
 | `off` | nothing | fastest, memory grows 10.7 GiB per step |
-| `unroll` | each whole forecast step | 1.81x time, memory flat in T |
+| `unroll` | each whole forecast step | 1.81x time, memory flat in T; skipping the last step (`--ckpt_unroll_steps T-1`) is faster at the same memory, see `LAST_STEP.md` |
 | `internal` | each GNN layer | 1.79x, +3.6 GiB per step |
 | `selective` | per layer, matmul results kept (PyTorch SAC) | 1.76x, +6.2 GiB per step |
-| `unroll+internal` | both, nested | memory floor (13.7 GiB at T=2) for about 2.4x time; T=2 only so far |
+| `unroll+internal` | both, nested | memory floor (13 to 14 GiB at T=1, 2, 6) for about 2.5x time |
 | `unroll+selective` | both, nested | dominated (2.57x, no lower peak); see RESULTS.md |
-| `latent` | each forecast step in two blocks, cut at the latent (encoder, then decoder + prior + KL); GraphEFM only | not measured yet (prediction: lower peak than `unroll`, about the same time) |
-| `latent+internal`, `latent+selective` | latent cut with per-layer checkpoints nested | not measured yet |
+| `latent` | each forecast step in two blocks, cut at the latent (encoder, then decoder + prior + KL); GraphEFM only | student cluster, width 512, T=2: -11% memory vs `unroll`, +1% time; A100 run still to do |
+| `latent+internal`, `latent+selective` | latent cut with per-layer checkpoints nested | `latent+internal`: -3% memory vs `unroll+internal`; `latent+selective` not measured |
 | `auto` (default) | as before our changes (`unroll` if more than one step) | |
 
 The basic switches are therefore `unroll`, `internal`, `selective`, `latent`
@@ -54,12 +56,18 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 | `PARETO.md`, `pareto_design.py`, `piora_pareto.sbatch` | memory/time Pareto study: design, one resumable Slurm job (about 12 GPU hours in stages), instructions for Hatim |
 | `roofline_probe.py`, `forward_work.py` | measured peak bandwidth/compute of the GPU; FLOPs and bytes of one update (roofline); both have `--selftest` |
 | `pareto_collect.py` | launches to tables: means with 95% bootstrap intervals, Pareto status, paired ratios, roofline bounds |
-| `results/` | raw outputs: `piora_2026-11-20/` (Hatim's A100 run), `student_cluster_2026-11-26/`, `student_cluster_2026-11-27/` |
+| `pareto_plot.py` | the Pareto plot from `pareto_points.csv`: intervals on both axes, frontier, partial-unroll path; instructions in `PARETO.md` |
+| `POLICIES.md`, `LAST_STEP.md` | overview of all policies with main results; explanation of the last-step trick |
+| `results/` | raw outputs: `piora_2026-11-20/` (Hatim's first A100 run), `piora_2026-12-15_pareto/` (Pareto study), `student_cluster_2026-11-26/`, `student_cluster_2026-11-27/` (profiling), `student_cluster_2026-12-16_latent/` (first run of `latent`) |
 
 CPU tests: `tests/test_checkpoint_policy.py`, `test_ckpt_benchmark.py`,
-`test_profiling.py`, `test_compile_layers.py` (the last needs g++).
-Nothing in `plan_unroll_steps.py` / `--ckpt_unroll_steps` has been run on a GPU
-yet (CPU tests only); the Pareto study is the first GPU run of partial unroll.
+`test_profiling.py`, `test_compile_layers.py` (the last needs g++),
+`test_latent_split.py`, `test_pareto_*.py`.
+`--ckpt_unroll_steps` and `plan_unroll_steps.py` were checked on the A100 in
+the Pareto study (K=3 at T=6: predicted 40,654 MiB, measured 40,714 MiB).
+`tests/test_latent_split.py` (equality of the latent split with the unsplit
+step) has not been run yet: it needs torch and the 1° data; the student-cluster
+run checked the loss instead.
 Python 3.9 compatible (Piora): no newer syntax in these files.
 
 ## Run it

@@ -1,0 +1,173 @@
+# The checkpointing policies: idea and main results
+
+One page per question: *what does each policy do, what does it cost, and
+when is it the right one?* Details and raw numbers are in `RESULTS.md`
+(first A100 study), `results/piora_2026-12-15_pareto/` (Pareto study) and
+`REPORT_2026-11-26.md` (profiling). The trick of skipping the last step is
+explained separately in `LAST_STEP.md`.
+
+## Words used here
+
+- **Forecast step**: one autoregressive step of the model (T steps are
+  trained at once). **GNN layer**: one message-passing layer; one forecast
+  step runs 21 of them.
+- **Activations**: the intermediate values of the forward pass that backward
+  needs. Keeping all of them is what uses the memory (about 10.7 GiB per
+  forecast step at 1°, width 1024).
+- **Checkpointing**: throw activations away in the forward pass and compute
+  them again ("recompute") when backward needs them. Memory goes down, time
+  goes up by the extra forward pass.
+- **Pareto frontier**: the policies that no other policy beats on both memory
+  and time.
+
+## Setup of the numbers
+
+A100 80 GB (Piora), 1° grid, width 1024, bf16, `deterministic=True`
+(hard-coded in `train_model.py`; see "Caveats"). 8 launches per point (fresh
+process each), 95% bootstrap intervals are in
+`results/piora_2026-12-15_pareto/collected/pareto_points.csv` and are about
++-0.3% on time. Time per update in ms, peak GPU memory in MiB.
+
+| policy (flag) | T=1 | T=2 | T=6 |
+|---|---|---|---|
+| `off` | 732 / 18,719 | 1,442 / 29,691 | 4,266 / 73,541 |
+| `unroll` | 1,306 / 18,151 | 2,584 / 18,734 | 7,708 / 18,814 |
+| `unroll` without the last step (`@k(T-1)`) | = `off` | 2,008 / 18,747 | 7,143 / 18,826 |
+| `internal` | 1,274 / 13,504 | 2,554 / 17,217 | 7,587 / 32,028 |
+| `selective` | 1,261 / 15,496 | 2,521 / 21,857 | 7,478 / 47,269 |
+| `unroll+internal` | 1,868 / 13,525 | 3,659 / 13,988 | 11,002 / 14,080 |
+| `unroll+selective` | 1,837 / 16,400 | 3,621 / 19,074 | 10,915 / 29,762 |
+
+## `off`: no checkpointing
+
+Keep everything. Fastest; memory grows linearly with T (+10.7 GiB per step).
+At 80 GB it fits up to T=6.
+
+## `unroll`: checkpoint each forecast step
+
+**Idea.** Wrap every whole forecast step in a checkpoint. Between steps only
+the small state is kept. In backward, one step at a time is recomputed and
+differentiated, then freed.
+**Result.** Memory is flat in T: 18.3 GiB at T=2 and 18.4 GiB at T=6 (+20 MiB
+per extra step) instead of 71.8 GiB for `off` at T=6. Time is 1.8x `off`, the
+price of one extra forward pass. Useless at T=1 (one step: its own recompute
+peak equals the original peak, 17.7 vs 18.3 GiB, and 1.78x time).
+
+## Partial unroll: `--ckpt_unroll_steps K` (label `@kK`)
+
+**Idea.** Checkpoint only the first K steps and keep the rest stored. Every
+step kept stored saves one forward pass and costs one step's memory, so K is a
+dial between `off` (K=0) and `unroll` (K=T). `plan_unroll_steps.py` picks K
+for a memory budget.
+**Result (T=6, first measured here).** A straight line from `off` to `unroll`:
+
+| K | time (ms) | peak (MiB) |
+|---|---|---|
+| 1 | 4,872 | 62,598 |
+| 2 | 5,423 | 51,653 |
+| 3 | 5,970 | 40,714 |
+| 4 | 6,589 | 29,772 |
+| 5 | 7,143 | 18,826 |
+
+Each extra checkpointed step: -10.7 GiB for +550 to 620 ms. The planner's
+prediction for K=3 (40,654 MiB, 1.4x) was off by 0.15% in memory and matched
+in time (1.40x). K=T-1 is the best partial setting and is strictly better than
+plain `unroll`: see `LAST_STEP.md`.
+
+## `internal`: checkpoint each GNN layer
+
+**Idea.** Wrap each of the 21 layers of a step in a checkpoint. Inside a
+layer, activations are thrown away; only the layer inputs are kept.
+**Result.** Same time cost as `unroll` (1.77x at T=2) but memory still grows
+with T (+3.6 GiB per step: 13.2, 16.8, 31.3 GiB at T=1, 2, 6). It is the best
+single policy at T=1 (-28% memory for 1.74x) and slightly better than
+`unroll` at T=2 on memory (not on time).
+
+## `selective`: save the expensive parts, recompute the cheap ones
+
+**Idea.** PyTorch's selective activation checkpointing (SAC): per layer,
+matrix-multiplication results are kept, everything else is recomputed.
+**Result.** Slightly cheaper than `internal` in time at T=1 (1.72x vs 1.74x)
+but it saves less memory (-17% at T=1, +6.2 GiB per step). Dominated by
+`internal` at T>=2. The hoped-for time saving from recomputing only cheap
+operations did not show up; probably because the model is limited by memory
+bandwidth rather than by arithmetic, so the matrix products are not the
+expensive part (consistent with the width-512 profile, not tested directly).
+
+## Nested: `unroll+internal` and `unroll+selective`
+
+**Idea.** Step checkpoint outside, layer checkpoints inside. During the
+recompute of a step the layers are thrown away again.
+**Result.** `unroll+internal` is the **memory floor**: about 13 to 14 GiB at
+every T (13.2, 13.7, 13.8 GiB), for 2.5 to 2.6x `off` in time. At T=6 going
+from `unroll@k5` (18.4 GiB, 7.1 s) to this floor saves 4.6 GiB and costs
+3.9 s, the
+steepest part of the frontier. `unroll+selective` is dominated: no lower
+peak than `unroll` and its memory grows with T (the matmul results kept by the
+inner checkpoints live in the outer checkpoint's cache,
+`test_nested_selective_keeps_matmul_outputs_of_every_step`).
+
+## `latent`, `latent+internal`, `latent+selective`: cut the step at the latent
+
+**Idea.** GraphEFM draws a latent variable in the middle of each step. With
+`latent`, the step is checkpointed as two blocks instead of one: block 1 =
+embeddings + encoder (ends in the mean and spread of the latent), block 2 =
+the rest (random draw, decoder, prior, KL, likelihood). Backward recomputes and
+frees one block at a time, so the peak is the larger block, not the whole step.
+Only the small latent tensors cross the boundary. The random draw is in block
+2, so the recompute draws the same noise. Only for GraphEFM; other models
+refuse the policy with a clear error.
+**Result (student cluster, RTX 5060 Ti, width 512, T=2, 2 launches; A100 run
+still to do).** `results/student_cluster_2026-12-16_latent/`:
+
+| policy | time (ms) | peak (MiB) | vs `unroll` / `unroll+internal` |
+|---|---|---|---|
+| `unroll` | 2,591 | 7,675 | |
+| `latent` | 2,616 | 6,815 | -11% memory, +1.0% time |
+| `unroll+internal` | 3,598 | 5,335 | |
+| `latent+internal` | 3,632 | 5,160 | -3% memory, +1.0% time |
+
+The audit passed (layer runs exactly as for `unroll`, 4 step blocks at T=2).
+The first-update loss is bit-identical to `off`; later losses differ by up to
+0.045% (rounding in the order the gradients are added; `unroll` matches
+exactly). The gain is smaller than the roughly 30% I expected: the decoder
+side seems to be most of a step, so the peak is set by the bigger block (not
+yet checked with a profile). It does not combine with the last-step trick
+(the stored last step would again set the peak). Verdict: small, correct,
+cheap; worth an 8-launch A100 run for the report, not worth more tuning.
+
+## `--compile_layers` (a switch, not a policy)
+
+`torch.compile` of the GNN layers. Without checkpointing (`off+compile`, T=6,
+A100): 0.934x time, 0.90x memory. **With `unroll` or `unroll+internal` it
+currently fails** (`CheckpointError`: the recompute saves 585 tensors, the
+original forward 750), so it cannot yet be combined with checkpointing.
+Student-cluster measurements at width 512 (-8..9% time, -8..12% memory) are in
+`REPORT_2026-11-26.md`.
+
+## Which one to use
+
+| situation | use |
+|---|---|
+| everything fits | `off` (`off+compile` is 7% faster) |
+| T=1, memory is short | `internal` (-28%, 1.74x) or, for less loss of speed, `selective` (-17%, 1.72x) |
+| T>=2, memory is short | `unroll` with `--ckpt_unroll_steps T-1`, or smaller K from the table if more memory is available |
+| as little memory as possible | `unroll+internal` (13 to 14 GiB at any T, 2.5x) |
+| a bit less than `unroll`'s memory | `latent` (about -11%, +1% time; not yet measured on the A100) |
+
+## Not built
+
+Per-region planner (decided against: cost per GiB stored is about equal
+everywhere, `REPORT_2026-11-26.md`), the Jane Street algorithm, offloading to
+CPU, checkpointing of halo exchanges on several GPUs (see `PLANNER.md` and
+the graph-parallel code on `global-model`).
+
+## Caveats
+
+- All A100 runs used `deterministic=True`, which makes updates about 4x slower
+  than the setting the other project benchmarks use and can change the
+  ratios between policies. The frontier should be re-checked with it off.
+- One GPU model, one graph (1°), one width; one node, intervals are over
+  launches. Latent numbers are from a small card, 2 launches.
+- Peak memory is `torch.cuda.max_memory_allocated`; the allocator reserves
+  about 5-10% more (`peak_reserved_mib` in the CSVs).

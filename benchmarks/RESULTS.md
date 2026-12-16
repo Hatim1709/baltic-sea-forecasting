@@ -4,6 +4,10 @@ Workload: GraphEFM, hierarchical graph, d=1024, bf16, CRPS 0, latent 16
 (Hatim's shared reference, 1° grid). Job 87918 on piora2, branch `nils`,
 commit `e78376e`, torch 2.6.0+cu124. Memory in MiB, time relative to `off`.
 
+**Status 2026-12-16.** This page records the first A100 study (3 launches at
+T=4 and T=6). The current picture, with 8 launches per point, partial unroll
+and the latent split, is in `POLICIES.md`; where numbers differ, those win.
+
 ## What the policies mean
 
 | Policy | What is thrown away and recomputed in backward |
@@ -17,26 +21,11 @@ commit `e78376e`, torch 2.6.0+cu124. Memory in MiB, time relative to `off`.
 
 ## Remark: the last forecast step does not need checkpointing
 
-(Pareto study, Piora, 2026-12-15, `results/piora_2026-12-15_pareto/`.)
-Backward pass starts with the last forecast step. If that step is not
-checkpointed, its stored values are used straight away and freed, so nothing
-is computed twice and the memory peak does not rise: while the other steps
-are recomputed one at a time, the peak is about one step's values on top of
-the fixed part either way. If the last step is checkpointed, its forward pass
-is run a second time for nothing.
-
-Measured (A100, d=1024, same memory to within 13 MiB):
-
-| T | `unroll` (all steps) | `unroll@k(T-1)` (all but the last) |
-|---|---|---|
-| 2 | 2584 ms, 18,734 MiB | 2008 ms, 18,747 MiB |
-| 6 | 7708 ms, 18,814 MiB | 7143 ms, 18,826 MiB |
-
-So `--ckpt_policy unroll --ckpt_unroll_steps <T-1>` is better than plain
-`unroll` whenever T >= 2 (at T=1 it is the same as `off`). The `unroll` policy
-itself was left unchanged on purpose; making "skip the last step" the default
-is a decision for later. Strictly, plain `unroll` stays on the frontier by
-12 MiB at T=6, which is within measurement noise for any practical purpose.
+Found in the Pareto study (2026-12-15): leaving the last step uncheckpointed
+(`--ckpt_unroll_steps T-1`) saves one forward pass at the same peak memory
+(T=2: 2008 instead of 2584 ms; T=6: 7143 instead of 7708 ms; about 18.4 GiB
+both). Explanation, measurements and limits in `LAST_STEP.md`. The `unroll`
+policy itself is unchanged.
 
 ## Peak memory
 
@@ -58,8 +47,9 @@ Time: `internal` 1.79x, `selective` 1.76x, `unroll` 1.81x,
    slightly lower (17.2 vs 18.7 GiB) and about equally fast, so `unroll` is
    not on the frontier there. `selective` saves little over `internal`. Only
    nesting `unroll+internal` goes lower: 13.7 GiB at T=2 for 2.39x time
-   (Hatim's run of 2026-11-19 at an earlier commit, 29.0 GiB for `off`;
-   never run at T=4 or T=6 yet).
+   (Hatim's run of 2026-11-19 at an earlier commit, 29.0 GiB for `off`). The
+   Pareto study later measured it at T=1, 2, 6: 13,525 / 13,988 / 14,080 MiB
+   at 2.55 / 2.54 / 2.58x, i.e. the memory floor at every T.
 2. Memory is linear in T: peak = S + T*a (a about 10.7 GiB per step). The
    fitted S of about 7.8 GiB is not only weights and optimizer: the profile
    at width 512 shows weights and optimizer are small, and about 30% of a
@@ -74,14 +64,14 @@ Time: `internal` 1.79x, `selective` 1.76x, `unroll` 1.81x,
 4. Extrapolated fit on 80 GB: `off` up to T=6, `selective` about T=11,
    `internal` about T=19, `unroll` unbounded (floor: one step must fit).
 5. Cheap gain available: checkpoint only as many steps as the budget needs
-   (`--ckpt_unroll_steps K`, `plan_unroll_steps.py`). Predicted, not yet run
-   on a GPU (the Pareto study, PARETO.md, measures K=1..5 at T=6): T=6, K=3
-   gives about 40,654 MiB at about 1.4x time. The profile
-   suggests this is the best a finer policy can do (REPORT_2026-11-26.md).
+   (`--ckpt_unroll_steps K`, `plan_unroll_steps.py`). Predicted for T=6, K=3:
+   about 40,654 MiB at about 1.4x time. Measured in the Pareto study: 40,714
+   MiB at 1.40x (K=1..5 in `POLICIES.md`). The profile suggests this is the
+   best a finer policy can do (REPORT_2026-11-26.md).
 6. Raw outputs: `results/piora_2026-11-20/`. This run used 3 launches per
    policy at T=4 and T=6 (6 at T=2): enough to see the trend, thin for
-   intervals. The Pareto study (PARETO.md) repeats it with 8 launches and adds
-   `unroll+internal` at every T.
+   intervals. The Pareto study (PARETO.md, done 2026-12-15) repeated it with 8
+   launches and added `unroll+internal` at every T.
 
 ## torch.compile
 
@@ -102,5 +92,7 @@ Whole-model compile with a memory budget is still untested.
   width 512 shows why in part: the forward pass is about 3.5x slower than backward
   and scales linearly with width (bandwidth-bound), but what inside the
   forward pass dominates is still unknown (needs a GPU operation profile).
+- All runs use `deterministic=True` (hard-coded in `train_model.py`), which
+  slows updates about 4x and may shift the ratios; re-check with it off.
 - Single GPU only. On a partitioned graph recomputation can repeat
   communication unless halo data is stored (see PLANNER.md).
