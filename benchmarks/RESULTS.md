@@ -15,6 +15,29 @@ commit `e78376e`, torch 2.6.0+cu124. Memory in MiB, time relative to `off`.
 | `unroll+internal` | both (nested); measured at T=2 only, see below |
 | `unroll+selective` | both (nested) |
 
+## Remark: the last forecast step does not need checkpointing
+
+(Pareto study, Piora, 2026-12-15, `results/piora_2026-12-15_pareto/`.)
+Backward pass starts with the last forecast step. If that step is not
+checkpointed, its stored values are used straight away and freed, so nothing
+is computed twice and the memory peak does not rise: while the other steps
+are recomputed one at a time, the peak is about one step's values on top of
+the fixed part either way. If the last step is checkpointed, its forward pass
+is run a second time for nothing.
+
+Measured (A100, d=1024, same memory to within 13 MiB):
+
+| T | `unroll` (all steps) | `unroll@k(T-1)` (all but the last) |
+|---|---|---|
+| 2 | 2584 ms, 18,734 MiB | 2008 ms, 18,747 MiB |
+| 6 | 7708 ms, 18,814 MiB | 7143 ms, 18,826 MiB |
+
+So `--ckpt_policy unroll --ckpt_unroll_steps <T-1>` is better than plain
+`unroll` whenever T >= 2 (at T=1 it is the same as `off`). The `unroll` policy
+itself was left unchanged on purpose; making "skip the last step" the default
+is a decision for later. Strictly, plain `unroll` stays on the frontier by
+12 MiB at T=6, which is within measurement noise for any practical purpose.
+
 ## Peak memory
 
 | Policy | T=2 | T=4 | T=6 | growth per extra step |

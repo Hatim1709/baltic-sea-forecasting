@@ -163,10 +163,21 @@ def point_style(point, status_column=STATUS_COLUMN):
 
 
 def failed_variants(points):
+    """Variants whose launches ran out of memory (a result: it does not fit)"""
     return [
         p["variant"]
         for p in points
         if not p.get("fits") and (p.get("n_oom") or 0) > 0
+    ]
+
+
+def no_result_variants(points):
+    """Variants without any completed launch that did NOT run out of memory
+    (crash, failed audit, timeout): no result, not a statement about memory"""
+    return [
+        p["variant"]
+        for p in points
+        if not p.get("fits") and not (p.get("n_oom") or 0)
     ]
 
 
@@ -180,7 +191,9 @@ def table_rows(by_steps):
                     {
                         "steps": steps,
                         "variant": p["variant"],
-                        "role": "did not fit",
+                        "role": "did not fit"
+                        if p.get("n_oom")
+                        else "failed, no result",
                         "launches": p.get("n_completed"),
                     }
                 )
@@ -380,12 +393,18 @@ def draw_panel(ax, fig, steps, points, capacity_gib):
         fontweight="bold",
     )
     ax.set_xlabel("Peak GPU memory (GiB)", color=INK, fontsize=10)
-    failed = failed_variants(points)
-    if failed:
+    notes = []
+    if failed_variants(points):
+        notes.append("Out of memory: " + ", ".join(failed_variants(points)))
+    if no_result_variants(points):
+        notes.append(
+            "Failed, no result: " + ", ".join(no_result_variants(points))
+        )
+    if notes:
         ax.text(
             0.99,
             0.02,
-            "Out of memory: " + ", ".join(failed),
+            "\n".join(notes),
             transform=ax.transAxes,
             ha="right",
             va="bottom",

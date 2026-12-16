@@ -62,6 +62,16 @@ on top of the pinned commit `288164d`.
 - [ ] CUDA graphs or streams to cut launch overhead of recomputation
 - [ ] Larger width / longer rollout / 0.25° grid: where does each policy stop fitting?
 
+## Done / open after the Pareto study (2026-12-16)
+
+- Found: skipping the checkpoint of the last step is free and faster
+  (RESULTS.md, "Remark"). `unroll` unchanged; decide whether `auto` or
+  `unroll` should do it by default.
+- Open: every run used `deterministic=True` (hard-coded in `train_model.py`);
+  re-run the key variants without it. `--compile_layers` with checkpointing
+  fails (`CheckpointError`). Roofline bound for the backward is below the
+  measured time (traffic model overcounts).
+
 ## Next, in order (decided 2026-12-13)
 
 1. Hatim runs the quick check, then the Pareto study (PARETO.md).

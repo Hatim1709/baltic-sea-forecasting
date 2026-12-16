@@ -50,6 +50,7 @@ def write_points(path):
         point("unroll@k1", 4500, 60000, "non_dominated"),
         point("unroll@k3", 5600, 41000, "non_dominated"),
         point("off+compile", 0, 0, None, fits=False, oom=8),
+        point("unroll+compile", 0, 0, None, fits=False, oom=0),
         point("off", 1400, 29000, "non_dominated", steps=2),
         point("unroll", 2600, 18000, "non_dominated", steps=2),
     ]
@@ -113,9 +114,10 @@ def test_point_styles_do_not_rely_on_colour_alone(points_file):
 
 def test_failed_variants_are_reported(points_file):
     rows = plot.load_points(points_file)
-    assert plot.failed_variants(plot.split_by_steps(rows)[6]) == [
-        "off+compile"
-    ]
+    six = plot.split_by_steps(rows)[6]
+    assert plot.failed_variants(six) == ["off+compile"]
+    # A crash is not an out-of-memory result and must not be reported as one
+    assert plot.no_result_variants(six) == ["unroll+compile"]
     table = plot.table_rows(plot.split_by_steps(rows))
     assert any(
         r["variant"] == "off+compile" and r["role"] == "did not fit"
@@ -137,7 +139,7 @@ def test_main_writes_files(points_file, tmp_path):
     assert code == 0
     for name in ("pareto.png", "pareto.pdf"):
         assert (out / name).stat().st_size > 1000
-    assert len((out / "pareto_table.csv").read_text().splitlines()) == 11
+    assert len((out / "pareto_table.csv").read_text().splitlines()) == 12
 
 
 def test_main_without_data_fails_cleanly(tmp_path):

@@ -338,9 +338,13 @@ def selftest():
         problems.append("index_add was not classified as scatter")
     if forward["gather"]["calls"] < 1:
         problems.append("table[idx] was not classified as gather")
-    # a view must not add traffic
+    # a view must not add traffic. Only true views here: x.t().reshape(-1)
+    # would copy, because a transposed matrix is not contiguous, and that
+    # copy is real traffic.
     with WorkMode() as mode:
-        _ = x.t().reshape(-1)
+        _ = x.t()
+        _ = x.view(-1)
+        _ = x[:10]
     views = sum(
         row["bytes_naive"]
         for tally in mode.tallies.values()

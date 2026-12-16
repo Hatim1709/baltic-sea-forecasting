@@ -14,6 +14,11 @@ Where checkpoints can be placed
 * ``unroll``   -- around one whole forecast step (this existed before, see
   ``ARModel.unroll_ckpt_func``). The memory kept between steps is small, but
   while one step is recomputed all of its internal values exist at once.
+  Remark (not implemented, behaviour unchanged): checkpointing the LAST
+  forecast step is wasted work. Backward starts with that step, so its stored
+  values would be used and freed at once, and the peak stays the same; only
+  the forward pass is run twice for nothing. ``--ckpt_unroll_steps T-1`` skips
+  it (measured on A100: 7 % faster at T=6, 22 % at T=2, same memory).
 * ``latent``   -- like ``unroll``, but every forecast step is cut into TWO
   checkpointed blocks at the latent variable of GraphEFM: block 1 is the
   encoder (embeddings + encoder, ending in the mean and standard deviation of

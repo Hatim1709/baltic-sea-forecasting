@@ -110,13 +110,28 @@ def read_launches(path, stage=None):
     return rows
 
 
-def discover(root):
+# Files this collector writes itself; they match the roofline probe pattern
+# but are results, not probe data (a second collect over the same folder used
+# to read them back and crash)
+OWN_OUTPUTS = ("roofline_bounds.json", "roofline_ceilings.json")
+
+
+def discover(root, output_dir=None):
     root = Path(root)
-    launches = sorted(
-        p for p in root.rglob("launches.csv") if ".attempt-" not in str(p)
+    skip = Path(output_dir).resolve() if output_dir else None
+
+    def keep(path):
+        if skip is not None and skip in path.resolve().parents:
+            return False
+        return ".attempt-" not in str(path)
+
+    launches = sorted(p for p in root.rglob("launches.csv") if keep(p))
+    roofline = sorted(
+        p
+        for p in root.rglob("roofline_*.json")
+        if p.name not in OWN_OUTPUTS and keep(p)
     )
-    roofline = sorted(root.rglob("roofline_*.json"))
-    work = sorted(root.rglob("forward_work.json"))
+    work = sorted(p for p in root.rglob("forward_work.json") if keep(p))
     return launches, roofline, work
 
 
@@ -479,7 +494,7 @@ def main(argv=None):
 
     launches, roofline, work = [], list(args.roofline), list(args.work)
     if args.root:
-        found = discover(args.root)
+        found = discover(args.root, args.output_dir)
         launches += found[0]
         roofline += found[1]
         work += found[2]
@@ -523,8 +538,15 @@ def main(argv=None):
     )
     for p in points:
         if not p["fits"]:
+            # Say why: a launch that ran out of memory is a result; one that
+            # failed (crash, audit, timeout) is not
+            reason = (
+                "out of memory"
+                if p["n_oom"]
+                else f"no result ({p['n_failed_other']} failed)"
+            )
             report.append(f"{p['steps']:>2} {p['variant']:<26}{'0':>3}"
-                          f"{'out of memory':>34}")
+                          f"{reason:>34}")
             continue
         report.append(
             f"{p['steps']:>2} {p['variant']:<26}{p['n_completed']:>3}"

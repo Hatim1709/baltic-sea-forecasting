@@ -325,6 +325,45 @@ def test_collect_main_writes_all_tables(tmp_path):
         assert len(list(csv.DictReader(handle))) == len(SPEC)
 
 
+def test_collect_twice_over_the_same_folder(tmp_path):
+    """A second run must not read its own output (roofline_bounds.json
+    matches the probe pattern roofline_*.json) when the output folder lies
+    inside the study folder, as in the Piora study"""
+    root = tmp_path / "study"
+    (root / "t6_main").mkdir(parents=True)
+    write_launches(root / "t6_main" / "launches.csv", SPEC)
+    (root / "roofline").mkdir()
+    probe_json(root / "roofline" / "roofline_1.json", "A100", 1500, 250)
+    probe_json(root / "roofline" / "roofline_2.json", "A100", 1510, 251)
+    out = root / "collected"
+    args = ["--root", str(root), "--output_dir", str(out)]
+    assert collect.main(args) == 0
+    (out / "roofline_bounds.json").write_text("[]")  # a list, as written
+    assert collect.main(args) == 0  # used to raise TypeError
+    # Same when the output folder is elsewhere but the files were copied in
+    (root / "roofline" / "roofline_bounds.json").write_text("[]")
+    assert collect.main(
+        ["--root", str(root), "--output_dir", str(tmp_path / "other")]
+    ) == 0
+
+
+def test_failed_variant_is_not_reported_as_out_of_memory(tmp_path):
+    spec = {
+        "off": (1000.0, 8000.0, "completed"),
+        "unroll+compile": (0.0, 0.0, "audit_failed"),
+        "internal+compile": (0.0, 0.0, "oom"),
+    }
+    root = tmp_path / "study"
+    (root / "t6_main").mkdir(parents=True)
+    write_launches(root / "t6_main" / "launches.csv", spec)
+    out = tmp_path / "collected"
+    assert collect.main(["--root", str(root), "--output_dir", str(out)]) == 0
+    lines = (out / "collect_report.txt").read_text().splitlines()
+    crashed = next(l for l in lines if "unroll+compile" in l and "no result" in l)
+    assert "out of memory" not in crashed
+    assert any("internal+compile" in l and "out of memory" in l for l in lines)
+
+
 # ------------------------------------------------- forward_work, pure parts
 
 
