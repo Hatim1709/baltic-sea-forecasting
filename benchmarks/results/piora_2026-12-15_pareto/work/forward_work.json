@@ -1,0 +1,376 @@
+{
+ "meta": {
+  "torch": "2.6.0+cu124",
+  "device": "NVIDIA A100 80GB PCIe",
+  "policy": "off",
+  "ar_steps_train": 1,
+  "hidden_dim": 1024,
+  "counted_update": 3,
+  "timed_updates": [
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "compile_layers": false,
+  "forward_ms_mean": 579.9198672175407,
+  "backward_ms_mean": 143.14462915062904,
+  "optimizer_ms_mean": 15.181106328964233
+ },
+ "work": {
+  "forward": {
+   "by_category": {
+    "matmul": {
+     "calls": 118,
+     "flops": 4914455995392,
+     "elements_out": 1817224592,
+     "bytes_naive": 9659340186,
+     "bytes_model": 9659340186
+    },
+    "gather": {
+     "calls": 46,
+     "flops": 0,
+     "elements_out": 1160766896,
+     "bytes_naive": 5653760672,
+     "bytes_model": 8041864288
+    },
+    "scatter": {
+     "calls": 29,
+     "flops": 0,
+     "elements_out": 116269100,
+     "bytes_naive": 7896752864,
+     "bytes_model": 11611451808
+    },
+    "copy_cast": {
+     "calls": 414,
+     "flops": 0,
+     "elements_out": 2994142468,
+     "bytes_naive": 18015341430,
+     "bytes_model": 18015341430
+    },
+    "norm": {
+     "calls": 54,
+     "flops": 0,
+     "elements_out": 884927254,
+     "bytes_naive": 7069647960,
+     "bytes_model": 7069647960
+    },
+    "cat": {
+     "calls": 66,
+     "flops": 0,
+     "elements_out": 2074160452,
+     "bytes_naive": 15760143120,
+     "bytes_model": 15760143120
+    },
+    "reduction": {
+     "calls": 6,
+     "flops": 0,
+     "elements_out": 6,
+     "bytes_naive": 4858984,
+     "bytes_model": 4858984
+    },
+    "elementwise": {
+     "calls": 223,
+     "flops": 0,
+     "elements_out": 1716571891,
+     "bytes_naive": 15110632588,
+     "bytes_model": 15110632588
+    },
+    "other": {
+     "calls": 42,
+     "flops": 0,
+     "elements_out": 6100686,
+     "bytes_naive": 557253412,
+     "bytes_model": 557253412
+    }
+   },
+   "total": {
+    "calls": 998,
+    "flops": 4914455995392,
+    "elements_out": 10770163345,
+    "bytes_naive": 79727731216,
+    "bytes_model": 85830533776,
+    "intensity_flop_per_byte_model": 57.2576655321487,
+    "intensity_flop_per_byte_naive": 61.64048469004662
+   }
+  },
+  "backward": {
+   "by_category": {
+    "matmul": {
+     "calls": 226,
+     "flops": 9818650354688,
+     "elements_out": 3002206016,
+     "bytes_naive": 18968351394,
+     "bytes_model": 18968351394
+    },
+    "gather": {
+     "calls": 23,
+     "flops": 0,
+     "elements_out": 580383448,
+     "bytes_naive": 7428870640,
+     "bytes_model": 9285457616
+    },
+    "scatter": {
+     "calls": 46,
+     "flops": 0,
+     "elements_out": 452781888,
+     "bytes_naive": 7280747424,
+     "bytes_model": 12056954656
+    },
+    "copy_cast": {
+     "calls": 708,
+     "flops": 0,
+     "elements_out": 3487682120,
+     "bytes_naive": 21824482872,
+     "bytes_model": 21824482872
+    },
+    "norm": {
+     "calls": 54,
+     "flops": 0,
+     "elements_out": 882484736,
+     "bytes_naive": 10599586904,
+     "bytes_model": 10599586904
+    },
+    "cat": {
+     "calls": 1,
+     "flops": 0,
+     "elements_out": 57984,
+     "bytes_naive": 231936,
+     "bytes_model": 231936
+    },
+    "reduction": {
+     "calls": 120,
+     "flops": 0,
+     "elements_out": 186148,
+     "bytes_naive": 3635329656,
+     "bytes_model": 3635329656
+    },
+    "elementwise": {
+     "calls": 594,
+     "flops": 0,
+     "elements_out": 2835860973,
+     "bytes_naive": 28140905596,
+     "bytes_model": 28140905596
+    },
+    "other": {
+     "calls": 30,
+     "flops": 0,
+     "elements_out": 151384025,
+     "bytes_naive": 1211357560,
+     "bytes_model": 1211357560
+    }
+   },
+   "total": {
+    "calls": 1802,
+    "flops": 9818650354688,
+    "elements_out": 11393027338,
+    "bytes_naive": 99089863982,
+    "bytes_model": 105722658190,
+    "intensity_flop_per_byte_model": 92.87176961671133,
+    "intensity_flop_per_byte_naive": 99.08834223923841
+   }
+  },
+  "optimizer": {
+   "by_category": {
+    "matmul": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "gather": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "scatter": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "copy_cast": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "norm": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "cat": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "reduction": {
+     "calls": 0,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 0,
+     "bytes_model": 0
+    },
+    "elementwise": {
+     "calls": 9,
+     "flops": 0,
+     "elements_out": 144198220,
+     "bytes_naive": 8075101700,
+     "bytes_model": 8075101700
+    },
+    "other": {
+     "calls": 690,
+     "flops": 0,
+     "elements_out": 0,
+     "bytes_naive": 2756,
+     "bytes_model": 2756
+    }
+   },
+   "total": {
+    "calls": 699,
+    "flops": 0,
+    "elements_out": 144198220,
+    "bytes_naive": 8075104456,
+    "bytes_model": 8075104456,
+    "intensity_flop_per_byte_model": 0.0,
+    "intensity_flop_per_byte_naive": 0.0
+   }
+  },
+  "update": {
+   "by_category": {
+    "matmul": {
+     "calls": 344,
+     "flops": 14733106350080,
+     "elements_out": 4819430608,
+     "bytes_naive": 28627691580,
+     "bytes_model": 28627691580
+    },
+    "gather": {
+     "calls": 69,
+     "flops": 0,
+     "elements_out": 1741150344,
+     "bytes_naive": 13082631312,
+     "bytes_model": 17327321904
+    },
+    "scatter": {
+     "calls": 75,
+     "flops": 0,
+     "elements_out": 569050988,
+     "bytes_naive": 15177500288,
+     "bytes_model": 23668406464
+    },
+    "copy_cast": {
+     "calls": 1122,
+     "flops": 0,
+     "elements_out": 6481824588,
+     "bytes_naive": 39839824302,
+     "bytes_model": 39839824302
+    },
+    "norm": {
+     "calls": 108,
+     "flops": 0,
+     "elements_out": 1767411990,
+     "bytes_naive": 17669234864,
+     "bytes_model": 17669234864
+    },
+    "cat": {
+     "calls": 67,
+     "flops": 0,
+     "elements_out": 2074218436,
+     "bytes_naive": 15760375056,
+     "bytes_model": 15760375056
+    },
+    "reduction": {
+     "calls": 126,
+     "flops": 0,
+     "elements_out": 186154,
+     "bytes_naive": 3640188640,
+     "bytes_model": 3640188640
+    },
+    "elementwise": {
+     "calls": 826,
+     "flops": 0,
+     "elements_out": 4696631084,
+     "bytes_naive": 51326639884,
+     "bytes_model": 51326639884
+    },
+    "other": {
+     "calls": 762,
+     "flops": 0,
+     "elements_out": 157484711,
+     "bytes_naive": 1768613728,
+     "bytes_model": 1768613728
+    }
+   },
+   "total": {
+    "calls": 3499,
+    "flops": 14733106350080,
+    "elements_out": 22307388903,
+    "bytes_naive": 186892699654,
+    "bytes_model": 199628296422,
+    "intensity_flop_per_byte_model": 73.80269538009412,
+    "intensity_flop_per_byte_naive": 78.8318986100358
+   }
+  }
+ },
+ "unclassified_ops": {
+  "profiler._record_function_enter_new.default": 3,
+  "c10d.broadcast_.default": 3,
+  "aten.empty.memory_format": 7,
+  "aten.new_ones.default": 6,
+  "aten.softplus.default": 2,
+  "aten.all.default": 4,
+  "aten._local_scalar_dense.default": 694,
+  "aten.normal_.default": 1,
+  "aten.ones_like.default": 2,
+  "c10d.barrier.default": 4,
+  "c10d.allreduce_.default": 25,
+  "profiler._record_function_exit._RecordFunction": 3,
+  "aten.new_empty_strided.default": 2,
+  "aten.softplus_backward.default": 2,
+  "aten.slice_backward.default": 4
+ },
+ "phase_ms": [
+  {
+   "update": 4,
+   "forward": 584.9467273801565,
+   "backward": 142.8850144147873,
+   "optimizer": 14.052480459213257
+  },
+  {
+   "update": 5,
+   "forward": 572.6714730262756,
+   "backward": 142.4026768654585,
+   "optimizer": 12.85967230796814
+  },
+  {
+   "update": 6,
+   "forward": 587.0273690670729,
+   "backward": 141.20781980454922,
+   "optimizer": 15.544546768069267
+  },
+  {
+   "update": 7,
+   "forward": 584.21790599823,
+   "backward": 144.68661695718765,
+   "optimizer": 18.874356523156166
+  },
+  {
+   "update": 8,
+   "forward": 570.7358606159687,
+   "backward": 144.54101771116257,
+   "optimizer": 14.574475586414337
+  }
+ ]
+}

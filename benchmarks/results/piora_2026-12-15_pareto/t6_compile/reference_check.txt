@@ -1,0 +1,2 @@
+Result: same workload as the reference.
+Checkpointing is set by --ckpt_policy (not --grad_checkpointing); every launch is audited with the event counters.

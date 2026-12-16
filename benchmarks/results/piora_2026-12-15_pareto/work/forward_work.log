@@ -1,0 +1,176 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+[rank: 0] Seed set to 42
+/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils/neural_lam/datastore/mdp.py:196: UserWarning: no state data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils/neural_lam/datastore/mdp.py:196: UserWarning: no static data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils/neural_lam/datastore/mdp.py:196: UserWarning: no mask data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+Using bfloat16 Automatic Mixed Precision (AMP)
+GPU available: True (cuda), used: True
+TPU available: False, using: 0 TPU cores
+wandb: WARNING The anonymous setting has no effect and will be removed in a future version.
+wandb: WARNING `resume` will be ignored since W&B syncing is set to `offline`. Starting a new run with run id w98xzgwu.
+wandb: Tracking run with wandb version 0.26.1
+wandb: W&B syncing is set to `offline` in this directory. Run `wandb online` or set WANDB_MODE=online to enable cloud syncing.
+wandb: Run data is saved locally in wandb/offline-run-20261215_155714-w98xzgwu
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/google/auth/__init__.py:54: FutureWarning: You are using a Python version 3.9 past its end of life. Google will update google-auth with critical bug fixes on a best-effort basis, but not with any other fixes or features. Please upgrade your Python version, and then update google-auth.
+  warnings.warn(eol_message.format("3.9"), FutureWarning)
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/google/oauth2/__init__.py:40: FutureWarning: You are using a Python version 3.9 past its end of life. Google will update google-auth with critical bug fixes on a best-effort basis, but not with any other fixes or features. Please upgrade your Python version, and then update google-auth.
+  warnings.warn(eol_message.format("3.9"), FutureWarning)
+Initializing distributed: GLOBAL_RANK: 0, MEMBER: 1/1
+----------------------------------------------------------------------------------------------------
+distributed_backend=nccl
+All distributed processes registered. Starting with 1 processes
+----------------------------------------------------------------------------------------------------
+
+LOCAL_RANK: 0 - CUDA_VISIBLE_DEVICES: [0]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/utilities/model_summary/model_summary.py:242: Precision bf16-mixed is not supported by the model summary.  Estimated model size in MB will not be accurate. Using 32 bits instead.
+The loaded datastore contains the following features:
+ state   : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+ forcing : day_of_year_sin day_of_year_cos
+ static  : deptho mdt sin_lon cos_lon sin_lat cos_lat coast_dist
+ mask    : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+The loaded datastore contains the following features:
+ forcing : sotemair sowinu10 sowinv10 sosudosw sosudolw sowaprec sod2m somslpre
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+Using hidden_dim_grid=512, hidden_dim_mesh_nodes=512, hidden_dim_edge=256, hidden_dim=1024
+g2m_dim.shape: 4, m2g_dim.shape: 4
+GraphEFM, self.interior_dim=93, self.boundary_dim=None, self.atmosphere_dim=24, 
+Loaded hierarchical graph with structure:
+level 0 - 7193 nodes, 40638 same-level edges
+  0<->1
+ - 7193 up edges, 7193 down edges
+level 1 - 1812 nodes, 9860 same-level edges
+Loaded graph with 51353 nodes (42348 grid, 9005 mesh)
+HiGraphLatentEncoder hidden_dim: 1024, hidden_dim_grid: 512
+HiGraphLatentEncoder hidden_dim: 1024, hidden_dim_grid: 512
+┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━┳━━━━━━━┓
+┃    ┃ Name                      ┃ Type               ┃ Params ┃ Mode  ┃ FLOPs ┃
+┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━╇━━━━━━━┩
+│ 0  │ m2m_edge_index            │ BufferList         │      0 │ train │     0 │
+│ 1  │ mesh_up_edge_index        │ BufferList         │      0 │ train │     0 │
+│ 2  │ mesh_down_edge_index      │ BufferList         │      0 │ train │     0 │
+│ 3  │ m2m_features              │ BufferList         │      0 │ train │     0 │
+│ 4  │ mesh_up_features          │ BufferList         │      0 │ train │     0 │
+│ 5  │ mesh_down_features        │ BufferList         │      0 │ train │     0 │
+│ 6  │ mesh_static_features      │ BufferList         │      0 │ train │     0 │
+│ 7  │ interior_embedder         │ MLP                │  311 K │ train │     0 │
+│ 8  │ interior_current_embedder │ MLP                │  326 K │ train │     0 │
+│ 9  │ g2m_embedder              │ MLP                │ 67.6 K │ train │     0 │
+│ 10 │ m2g_embedder              │ MLP                │ 67.6 K │ train │     0 │
+│ 11 │ mesh_embedders            │ ModuleList         │  1.3 M │ train │     0 │
+│ 12 │ mesh_up_embedders         │ ModuleList         │  1.1 M │ train │     0 │
+│ 13 │ mesh_down_embedders       │ ModuleList         │  1.1 M │ train │     0 │
+│ 14 │ m2m_embedders             │ ModuleList         │  2.1 M │ train │     0 │
+│ 15 │ prior_model               │ HiGraphLatentEnco… │ 25.3 M │ train │     0 │
+│ 16 │ encoder                   │ HiGraphLatentEnco… │ 25.4 M │ train │     0 │
+│ 17 │ decoder                   │ HiGraphLatentDeco… │ 87.2 M │ train │     0 │
+└────┴───────────────────────────┴────────────────────┴────────┴───────┴───────┘
+Trainable params: 144 M                                                         
+Non-trainable params: 0                                                         
+Total params: 144 M                                                             
+Total estimated model params size (MB): 576                                     
+Modules in train mode: 365                                                      
+Modules in eval mode: 0                                                         
+Total FLOPs: 0                                                                  
+SLURM auto-requeueing enabled. Setting signal handlers.
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Gradient checkpointing active: False
+Checkpoint policy: off
+Measurements CSV: step-measurements-1797346634750199186.csv
+
+warmup step 1: 1038.6 ms, allocated=17009.1 MiB, reserved=19012.0 MiB
+
+warmup step 2: 722.7 ms, allocated=18706.8 MiB, reserved=20022.0 MiB
+
+warmup step 3: 719.5 ms, allocated=18704.4 MiB, reserved=21020.0 MiB
+
+warmup step 4: 801.5 ms, allocated=18705.4 MiB, reserved=21020.0 MiB
+
+warmup step 5: 738.6 ms, allocated=18713.8 MiB, reserved=21020.0 MiB
+
+measured step 6: 725.4 ms, allocated=18703.9 MiB, reserved=21020.0 MiB
+
+measured step 7: 739.2 ms, allocated=18710.9 MiB, reserved=21020.0 MiB
+
+measured step 8: 741.3 ms, allocated=18706.1 MiB, reserved=21020.0 MiB
+
+measured step 9: 726.5 ms, allocated=18707.8 MiB, reserved=21020.0 MiB
+Work counts written to /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/work
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/callbacks/model_checkpoint.py:588: `ModelCheckpoint(monitor='val_mean_loss')` could not find the monitored key in the returned metrics: ['lr-AdamW', 'elbo_likelihood', 'elbo_likelihood_step', 'elbo', 'elbo_step', 'elbo_kl', 'elbo_kl_step', 'train_loss', 'train_loss_step', 'elbo_likelihood_epoch', 'elbo_epoch', 'elbo_kl_epoch', 'train_loss_epoch', 'epoch', 'step']. HINT: Did you call `log('val_mean_loss', value)` in the `LightningModule`?
+`Trainer.fit` stopped: `max_epochs=1` reached.
+Epoch 0/0  ━━━━━━━━━━━━━━━━━━ 9/9 0:00:07 • 0:00:00 1.31it/s v_num: zgwu        
+                                                             elbo_likelihood_st…
+                                                             -7952784.000       
+                                                             elbo_step:         
+                                                             -8076053.500       
+                                                             elbo_kl_step:      
+                                                             123269.719         
+                                                             train_loss_step:   
+                                                             7965111.000        
+                                                             elbo_likelihood_ep…
+                                                             -56191152.000      
+                                                             elbo_epoch:        
+                                                             -56352216.000      
+                                                             elbo_kl_epoch:     
+                                                             161051.359         
+                                                             train_loss_epoch:  
+                                                             56207268.000       
+policy=off steps=1 width=1024 device=NVIDIA A100 80GB PCIe torch=2.6.0+cu124
+
+[forward]  matmul GFLOP 4914.5   traffic GiB (model) 79.94   (naive) 74.25   intensity 57.3 FLOP/byte   time 579.9 ms
+  category       calls     GFLOP  GiB model  GiB naive
+  matmul           118    4914.5       9.00       9.00
+  gather            46       0.0       7.49       5.27
+  scatter           29       0.0      10.81       7.35
+  copy_cast        414       0.0      16.78      16.78
+  norm              54       0.0       6.58       6.58
+  cat               66       0.0      14.68      14.68
+  reduction          6       0.0       0.00       0.00
+  elementwise      223       0.0      14.07      14.07
+  other             42       0.0       0.52       0.52
+
+[backward]  matmul GFLOP 9818.7   traffic GiB (model) 98.46   (naive) 92.28   intensity 92.9 FLOP/byte   time 143.1 ms
+  category       calls     GFLOP  GiB model  GiB naive
+  matmul           226    9818.7      17.67      17.67
+  gather            23       0.0       8.65       6.92
+  scatter           46       0.0      11.23       6.78
+  copy_cast        708       0.0      20.33      20.33
+  norm              54       0.0       9.87       9.87
+  cat                1       0.0       0.00       0.00
+  reduction        120       0.0       3.39       3.39
+  elementwise      594       0.0      26.21      26.21
+  other             30       0.0       1.13       1.13
+
+[optimizer]  matmul GFLOP 0.0   traffic GiB (model) 7.52   (naive) 7.52   intensity 0.0 FLOP/byte   time 15.2 ms
+  category       calls     GFLOP  GiB model  GiB naive
+  elementwise        9       0.0       7.52       7.52
+  other            690       0.0       0.00       0.00
+
+[update]  matmul GFLOP 14733.1   traffic GiB (model) 185.92   (naive) 174.06   intensity 73.8 FLOP/byte   
+  category       calls     GFLOP  GiB model  GiB naive
+  matmul           344   14733.1      26.66      26.66
+  gather            69       0.0      16.14      12.18
+  scatter           75       0.0      22.04      14.14
+  copy_cast       1122       0.0      37.10      37.10
+  norm             108       0.0      16.46      16.46
+  cat               67       0.0      14.68      14.68
+  reduction        126       0.0       3.39       3.39
+  elementwise      826       0.0      47.80      47.80
+  other            762       0.0       1.65       1.65
+
+unclassified operations (category 'other'): aten._local_scalar_dense.default x694, c10d.allreduce_.default x25, aten.empty.memory_format x7, aten.new_ones.default x6, aten.all.default x4, c10d.barrier.default x4, aten.slice_backward.default x4, profiler._record_function_enter_new.default x3, c10d.broadcast_.default x3, profiler._record_function_exit._RecordFunction x3
+
+[1;34mwandb[0m: 
+[1;34mwandb[0m: You can sync this run to the cloud by running:
+[1;34mwandb[0m: [1mwandb sync wandb/offline-run-20261215_155714-w98xzgwu[0m

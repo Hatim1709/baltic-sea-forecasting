@@ -1,0 +1,30 @@
+JobId=104171 JobName=ckpt-pareto
+   UserId=hatim1709(1045) GroupId=g113(31990) MCS_label=N/A
+   Priority=4294876894 Nice=0 Account=(null) QOS=normal
+   JobState=RUNNING Reason=None Dependency=(null)
+   Requeue=1 Restarts=0 BatchFlag=1 Reboot=0 ExitCode=0:0
+   RunTime=00:00:05 TimeLimit=06:00:00 TimeMin=N/A
+   SubmitTime=2026-12-15T18:59:16 EligibleTime=2026-12-15T18:59:16
+   AccrueTime=2026-12-15T18:59:16
+   StartTime=2026-12-15T18:59:16 EndTime=2026-12-16T00:59:16 Deadline=N/A
+   SuspendTime=None SecsPreSuspend=0 LastSchedEval=2026-12-15T18:59:16 Scheduler=Backfill
+   Partition=defq AllocNode:Sid=piora1:971241
+   ReqNodeList=piora2 ExcNodeList=(null)
+   NodeList=piora2
+   BatchHost=piora2
+   NumNodes=1 NumCPUs=2 NumTasks=1 CPUs/Task=2 ReqB:S:C:T=0:0:*:*
+   ReqTRES=cpu=2,mem=64G,node=1,billing=2,gres/gpu=1
+   AllocTRES=cpu=2,node=1,billing=2,gres/gpu=1
+   Socks/Node=* NtasksPerN:B:S:C=0:0:*:* CoreSpec=*
+   MinCPUsNode=2 MinMemoryNode=64G MinTmpDiskNode=0
+   Features=(null) DelayBoot=00:00:00
+   OverSubscribe=OK Contiguous=0 Licenses=(null) Network=(null)
+   Command=/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils/benchmarks/piora_pareto.sbatch
+   WorkDir=/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils
+   StdErr=/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/slurm-ckpt-pareto-104171.out
+   StdIn=/dev/null
+   StdOut=/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/slurm-ckpt-pareto-104171.out
+   Power=
+   TresPerNode=gres:gpu:1
+   
+
