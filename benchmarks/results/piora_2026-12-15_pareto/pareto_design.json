@@ -1,0 +1,71 @@
+{
+  "width": 1024,
+  "measured_updates_per_launch": 20,
+  "warmup_updates_per_launch": 5,
+  "launches_per_variant": 8,
+  "confidence": 0.95,
+  "bootstrap_draws": 10000,
+  "precision_target_relative_half_width": 0.05,
+  "analysis_seed": 2026121101,
+  "stages": {
+    "t6_main": {
+      "steps": 6,
+      "seed": 20261201,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "unroll+selective",
+        "unroll@k1",
+        "unroll@k2",
+        "unroll@k3",
+        "unroll@k4",
+        "unroll@k5"
+      ],
+      "purpose": "main frontier: every policy plus partial unroll at T=6 (memory from about 19 GiB to 74 GiB on an 80 GB GPU)"
+    },
+    "t2_main": {
+      "steps": 2,
+      "seed": 20261202,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "unroll+selective",
+        "unroll@k1"
+      ],
+      "purpose": "short rollout (the paper's two-step phase): here per-layer checkpointing can beat unroll"
+    },
+    "t1_main": {
+      "steps": 1,
+      "seed": 20261203,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "unroll+selective"
+      ],
+      "purpose": "single step, where most of the paper's training happens"
+    },
+    "t6_compile": {
+      "steps": 6,
+      "seed": 20261204,
+      "variants": [
+        "off",
+        "unroll",
+        "unroll+internal",
+        "off+compile",
+        "unroll+compile",
+        "unroll+internal+compile"
+      ],
+      "purpose": "does torch.compile of the GNN layers move the frontier or change its shape? (off/unroll/unroll+internal repeated as references inside the same session, so ratios are paired)"
+    }
+  },
+  "sha256": "be960543cae20a5d1d43b2254320ce50456bcb7a2a53f7b717d856f663707738"
+}

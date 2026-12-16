@@ -1,0 +1,134 @@
+[
+ {
+  "file": "/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/work/forward_work.json",
+  "policy": "off",
+  "steps": 1,
+  "width": 1024,
+  "phase": "forward",
+  "matmul_gflop": 4914.455995392,
+  "traffic_gib_model": 79.93591369688511,
+  "traffic_gib_naive": 74.25223590433598,
+  "intensity_flop_per_byte": 57.2576655321487,
+  "measured_ms": 579.9198672175407,
+  "bounds": {
+   "copy_fp32": {
+    "memory_bound_ms": 51.40863226969525,
+    "lower_bound_ms": 51.40863226969525,
+    "fraction_of_bound": 0.08864782045897858,
+    "max_speedup_if_at_bound": 11.28059319250546
+   },
+   "gather_bf16": {
+    "memory_bound_ms": 273.6122287724319,
+    "lower_bound_ms": 273.6122287724319,
+    "fraction_of_bound": 0.4718104073330426,
+    "max_speedup_if_at_bound": 2.119495425403191
+   },
+   "scatter_add_bf16": {
+    "memory_bound_ms": 400.9770604014849,
+    "lower_bound_ms": 400.9770604014849,
+    "fraction_of_bound": 0.691435287991383,
+    "max_speedup_if_at_bound": 1.4462669426447647
+   }
+  },
+  "compute_bound_ms": 18.863184755316134
+ },
+ {
+  "file": "/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/work/forward_work.json",
+  "policy": "off",
+  "steps": 1,
+  "width": 1024,
+  "phase": "backward",
+  "matmul_gflop": 9818.650354688,
+  "traffic_gib_model": 98.461898220703,
+  "traffic_gib_naive": 92.28462724201381,
+  "intensity_flop_per_byte": 92.87176961671133,
+  "measured_ms": 143.14462915062904,
+  "bounds": {
+   "copy_fp32": {
+    "memory_bound_ms": 63.3231207864648,
+    "lower_bound_ms": 63.3231207864648,
+    "fraction_of_bound": 0.4423716150735267,
+    "max_speedup_if_at_bound": 2.2605428692204623
+   },
+   "gather_bf16": {
+    "memory_bound_ms": 337.02472612608284,
+    "lower_bound_ms": 337.02472612608284,
+    "fraction_of_bound": 2.3544350083259955,
+    "max_speedup_if_at_bound": 0.4247303478175006
+   },
+   "scatter_add_bf16": {
+    "memory_bound_ms": 493.90769035052836,
+    "lower_bound_ms": 493.90769035052836,
+    "fraction_of_bound": 3.4504102129517995,
+    "max_speedup_if_at_bound": 0.2898206121249878
+   }
+  },
+  "compute_bound_ms": 37.68698221369601
+ },
+ {
+  "file": "/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/work/forward_work.json",
+  "policy": "off",
+  "steps": 1,
+  "width": 1024,
+  "phase": "optimizer",
+  "matmul_gflop": 0.0,
+  "traffic_gib_model": 7.520527072250843,
+  "traffic_gib_naive": 7.520527072250843,
+  "intensity_flop_per_byte": 0.0,
+  "measured_ms": 15.181106328964233,
+  "bounds": {
+   "copy_fp32": {
+    "memory_bound_ms": 4.836624651563806,
+    "lower_bound_ms": 4.836624651563806,
+    "fraction_of_bound": 0.3185950053149912,
+    "max_speedup_if_at_bound": 3.138781158892656
+   },
+   "gather_bf16": {
+    "memory_bound_ms": 25.741973521247793,
+    "lower_bound_ms": 25.741973521247793,
+    "fraction_of_bound": 1.6956586011214705,
+    "max_speedup_if_at_bound": 0.5897413543850292
+   },
+   "scatter_add_bf16": {
+    "memory_bound_ms": 37.724705938007396,
+    "lower_bound_ms": 37.724705938007396,
+    "fraction_of_bound": 2.484977387058539,
+    "max_speedup_if_at_bound": 0.40241814883623434
+   }
+  },
+  "compute_bound_ms": 0.0
+ },
+ {
+  "file": "/scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/work/forward_work.json",
+  "policy": "off",
+  "steps": 1,
+  "width": 1024,
+  "phase": "update",
+  "matmul_gflop": 14733.10635008,
+  "traffic_gib_model": 185.91833898983896,
+  "traffic_gib_naive": 174.05739021860063,
+  "intensity_flop_per_byte": 73.80269538009412,
+  "measured_ms": null,
+  "bounds": {
+   "copy_fp32": {
+    "memory_bound_ms": 119.56837770772385,
+    "lower_bound_ms": 119.56837770772385,
+    "fraction_of_bound": null,
+    "max_speedup_if_at_bound": null
+   },
+   "gather_bf16": {
+    "memory_bound_ms": 636.3789284197625,
+    "lower_bound_ms": 636.3789284197625,
+    "fraction_of_bound": null,
+    "max_speedup_if_at_bound": null
+   },
+   "scatter_add_bf16": {
+    "memory_bound_ms": 932.6094566900206,
+    "lower_bound_ms": 932.6094566900206,
+    "fraction_of_bound": null,
+    "max_speedup_if_at_bound": null
+   }
+  },
+  "compute_bound_ms": 56.550166969012146
+ }
+]

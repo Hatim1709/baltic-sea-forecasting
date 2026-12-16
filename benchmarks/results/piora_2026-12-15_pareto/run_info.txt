@@ -1,0 +1,32 @@
+started   : 2026-12-15T14:52:19Z on piora2  (slurm job 104103)
+checkout  : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils
+branch    : nils
+commit    : ec31f641ee16bf4dd187e58b671dc02afd95d690
+dirty     : 0 changed files
+stages    : selftest env preflight roofline work
+launches  : 8 per variant, 20 measured updates, width 1024
+output    : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out
+started   : 2026-12-15T17:59:17Z on piora2  (slurm job 104171)
+checkout  : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils
+branch    : nils
+commit    : ec31f641ee16bf4dd187e58b671dc02afd95d690
+dirty     : 0 changed files
+stages    : selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect
+launches  : 8 per variant, 20 measured updates, width 1024
+output    : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out
+started   : 2026-12-16T00:00:16Z on piora2  (slurm job 104172)
+checkout  : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils
+branch    : nils
+commit    : ec31f641ee16bf4dd187e58b671dc02afd95d690
+dirty     : 0 changed files
+stages    : selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect
+launches  : 8 per variant, 20 measured updates, width 1024
+output    : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out
+started   : 2026-12-16T03:48:47Z on piora2  (slurm job 104173)
+checkout  : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils
+branch    : nils
+commit    : ec31f641ee16bf4dd187e58b671dc02afd95d690
+dirty     : 0 changed files
+stages    : selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect
+launches  : 8 per variant, 20 measured updates, width 1024
+output    : /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out
