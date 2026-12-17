@@ -1,9 +1,9 @@
 # The checkpointing policies: idea and main results
 
 One page per question: *what does each policy do, what does it cost, and
-when is it the right one?* Details and raw numbers are in `RESULTS.md`
+when is it the right one?* Details and raw numbers are in the Background section below
 (first A100 study), `results/piora_2026-12-15_pareto/` (Pareto study) and
-`REPORT_2026-11-26.md` (profiling). The trick of skipping the last step is
+`PROFILING.md` (profiling). The trick of skipping the last step is
 explained separately in `LAST_STEP.md`.
 
 ## Words used here
@@ -143,7 +143,7 @@ A100): 0.934x time, 0.90x memory. **With `unroll` or `unroll+internal` it
 currently fails** (`CheckpointError`: the recompute saves 585 tensors, the
 original forward 750), so it cannot yet be combined with checkpointing.
 Student-cluster measurements at width 512 (-8..9% time, -8..12% memory) are in
-`REPORT_2026-11-26.md`.
+`PROFILING.md`.
 
 ## Which one to use
 
@@ -158,8 +158,8 @@ Student-cluster measurements at width 512 (-8..9% time, -8..12% memory) are in
 ## Not built
 
 Per-region planner (decided against: cost per GiB stored is about equal
-everywhere, `REPORT_2026-11-26.md`), the Jane Street algorithm, offloading to
-CPU, checkpointing of halo exchanges on several GPUs (see `PLANNER.md` and
+everywhere, `PROFILING.md`), the Jane Street algorithm, offloading to
+CPU, checkpointing of halo exchanges on several GPUs (see `ROADMAP.md` and
 the graph-parallel code on `global-model`).
 
 ## Caveats
@@ -171,3 +171,35 @@ the graph-parallel code on `global-model`).
   launches. Latent numbers are from a small card, 2 launches.
 - Peak memory is `torch.cuda.max_memory_allocated`; the allocator reserves
   about 5-10% more (`peak_reserved_mib` in the CSVs).
+
+## Background (from the first A100 study, 2026-11-20, job 87918)
+
+First study: 3 launches per policy at T=4 and T=6, torch 2.6.0+cu124; raw
+outputs in `results/piora_2026-11-20/`. Superseded by the 8-launch Pareto
+study above where numbers differ.
+
+- **Memory model.** Peak = S + T*a with a about 10.7 GiB per step for `off`.
+  The fitted S (about 7.8 GiB) is more than weights and optimizer: weights
+  and optimizer are small (`PROFILING.md`) and about 30% of a one-step peak
+  is short-lived temporary buffers. `unroll` pays S plus one step because only
+  the small state between steps is stored (about 20 MiB per extra step).
+- **Growth per extra step (A100, MiB at T=2/4/6):** `off` 29692 / 51619 /
+  73540 (~10.7 GiB); `selective` 21859 / 34567 / 47270 (~6.2 GiB); `internal`
+  17218 / 24626 / 32028 (~3.6 GiB); `unroll` 18734 / 18780 / 18814;
+  `unroll+selective` 19074 / 24418 / 29763 (~2.7 GiB).
+- **Why `unroll+selective` grows per step.** Selective checkpointing keeps
+  matmul outputs in its own cache, which the outer step checkpoint does not
+  release before backward (CPU test
+  `test_nested_selective_keeps_matmul_outputs_of_every_step`). It is dominated.
+- **Extrapolated fit on 80 GB (single policy):** `off` up to T=6, `selective`
+  about T=11, `internal` about T=19, `unroll` unbounded (one step must fit).
+- **torch.compile history.** It needed `CC=/usr/bin/gcc CXX=/usr/bin/g++` on
+  Piora. The 84 graph breaks came from `num_rec = edge_index[1].max() + 1`
+  being a tensor where PyG's scatter needs an int; fixed with `int(...)`
+  (`d1a7b05`), zero graph breaks and same gradients afterwards. Compiling the
+  layers at width 512 gives 8-9% less time and 8-12% less memory
+  (`PROFILING.md`); with checkpointing it still fails (see above).
+- **Caveats.** The paper trains mostly with T=1 (T=7 only in the last
+  fine-tuning, about 1,970 of 8,930 GPU hours) at 0.25 degree; the 1.8x
+  recompute cost may not transfer. Recompute costs about 0.78 of a
+  forward+backward step.

@@ -5,7 +5,7 @@ memory/time trade-off, and is more effort than plain `unroll` worth it?
 
 **Read first:** `POLICIES.md` (every policy in one page: idea and main
 results), `LAST_STEP.md` (why the last forecast step needs no checkpoint),
-then `REPORT_2026-11-26.md` (profiling) and `RESULTS.md` (first A100 study).
+then `PROFILING.md` (profiling).
 `ROADMAP.md` lists what is done and what is open. `PARETO.md` describes the
 Pareto study (run 15 to 16 December 2026, results in
 `results/piora_2026-12-15_pareto/`).
@@ -19,7 +19,7 @@ Pareto study (run 15 to 16 December 2026, results in
 | `internal` | each GNN layer | 1.79x, +3.6 GiB per step |
 | `selective` | per layer, matmul results kept (PyTorch SAC) | 1.76x, +6.2 GiB per step |
 | `unroll+internal` | both, nested | memory floor (13 to 14 GiB at T=1, 2, 6) for about 2.5x time |
-| `unroll+selective` | both, nested | dominated (2.57x, no lower peak); see RESULTS.md |
+| `unroll+selective` | both, nested | dominated (2.57x, no lower peak); see POLICIES.md |
 | `latent` | each forecast step in two blocks, cut at the latent (encoder, then decoder + prior + KL); GraphEFM only | student cluster, width 512, T=2: -11% memory vs `unroll`, +1% time; A100 run still to do |
 | `latent+internal`, `latent+selective` | latent cut with per-layer checkpoints nested | `latent+internal`: -3% memory vs `unroll+internal`; `latent+selective` not measured |
 | `auto` (default) | as before our changes (`unroll` if more than one step) | |
@@ -47,12 +47,10 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 | file | purpose |
 |---|---|
 | `run_ckpt_policy_benchmark.py` | policy benchmark: fresh process per launch, audit by event counters, bootstrap intervals; refuses a workload that differs from `experiments/reference_workload.py` |
-| `piora_ckpt_steps_1_3.sbatch` | historical: the job that produced `results/piora_2026-11-20/` (already run); superseded by `piora_pareto.sbatch` |
 | `preflight.py` | checks code, GPU, data, reference file, `torch.compile` |
 | `profile_peak.py`, `dinfk_profile_peak.sbatch` | profile one update of `off` (1 step) and `unroll` (2 steps) on any one GPU; student-cluster job script |
 | `analyze_profile.py`, `analyze_snapshot.py` | read the profile: phase peaks, memory and time per region, prediction for keeping regions stored; what was alive at the peak |
 | `plan_unroll_steps.py` | K for a memory budget (linear model fitted on the A100 data) |
-| `compile_budget_probe.py` | single-layer check of `torch.compile` with a memory budget (optional) |
 | `PARETO.md`, `pareto_design.py`, `piora_pareto.sbatch` | memory/time Pareto study: design, one resumable Slurm job (about 12 GPU hours in stages), instructions for Hatim |
 | `roofline_probe.py`, `forward_work.py` | measured peak bandwidth/compute of the GPU; FLOPs and bytes of one update (roofline); both have `--selftest` |
 | `pareto_collect.py` | launches to tables: means with 95% bootstrap intervals, Pareto status, paired ratios, roofline bounds |
@@ -72,21 +70,7 @@ Python 3.9 compatible (Piora): no newer syntax in these files.
 
 ## Run it
 
-**Piora, current study:** follow `PARETO.md` (`piora_pareto.sbatch`). The
-older job below is kept to reproduce `results/piora_2026-11-20/`.
-
-**Piora, first policy study** (historical; from the `nils` branch, one A100):
-
-```bash
-cd ~/njord-dphpc && git switch main && git pull           # reference workload
-cd external/njord && git fetch origin && git switch nils && git pull --ff-only
-DRY_RUN=1 bash benchmarks/piora_ckpt_steps_1_3.sbatch      # plan + reference check, no GPU
-module load slurm/slurm/23.02.7
-sbatch benchmarks/piora_ckpt_steps_1_3.sbatch              # about 2.5 h; finished stages are skipped on resubmit
-```
-Options (environment variables): `STAGES="preflight probe t2 t4 t6"`,
-`POLICIES`, `WIDTH`, `LAUNCHES_T2`, `LAUNCHES_LONG`, `FORCE=1`. Send back the
-printed `ckpt_steps_1_3_<timestamp>.tar.gz`. By hand, without the job script:
+**Piora:** follow `PARETO.md` (`piora_pareto.sbatch`). By hand, without the job script:
 `run_ckpt_policy_benchmark.py --workdir ... --output_dir ... --width 1024
 --steps 2 --launches 6 --measured 20` (`--dry_run` shows the plan).
 

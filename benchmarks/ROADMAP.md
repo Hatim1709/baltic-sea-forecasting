@@ -1,43 +1,26 @@
 # Checkpointing work: status and roadmap
 
 Status as of 2026-12-16 (updated after the Pareto study and the first latent run). "Verified" means run on CPU in tests; GPU results are
-in RESULTS.md (A100) and REPORT_2026-11-26.md (student cluster). Branch `nils`,
+in POLICIES.md (A100) and PROFILING.md (student cluster). Branch `nils`,
 on top of the pinned commit `288164d`.
 
 ## Done
 
-- [x] `a09c656` (Hatim) step timing and GPU memory written to a CSV
-- [x] `2614837` `--ckpt_policy`: `auto`, `off`, `unroll`, `internal`,
-      `unroll+internal`; outputs and gradients identical (CPU tests)
-- [x] `e8fe696` event counters + benchmark runner (audit that each policy really
-      recomputed, bootstrap intervals)
-- [x] `eae063d` selective checkpointing (SAC): `selective`, `unroll+selective`
-- [x] `ee391c9`, `877b876` reference-workload check, `preflight.py`, one-job
-      Piora script
-- [x] Steps 1-3 run on Piora by Hatim (job 87918): policies at T=2/4/6 -> RESULTS.md
-- [x] `3b7ec62`, `d1a7b05` `torch.compile` fixes: system gcc on Piora; `num_rec`
-      as Python int removes the graph breaks
-- [x] `9b69943` `--ckpt_unroll_steps K` + `plan_unroll_steps.py` (CPU-tested only)
-- [x] Step profiler (`--profile_dir`), analysis scripts, student-cluster job
-      script; profile at width 512 -> REPORT_2026-11-26.md
-- [x] `--compile_layers`: -8..9% time, -8..12% memory, same policy ranking
-- [x] Nested `unroll+selective` growth explained (kept matmul outputs live in
-      the checkpoint cache) and covered by a test
-- [x] Decision: no per-region/per-layer planner for one GPU (the cost per GiB
-      stored is about equal everywhere, so keeping regions is the same straight
-      line as partial unroll); `unroll` is near-optimal (refined by the Pareto study, see
-      PARETO.md "Outcome")
-
-## Done in December
-
-- [x] Pareto study (Piora, 2026-12-15, `results/piora_2026-12-15_pareto/`; plot
-      script `pareto_plot.py`): 240 launches. Results in `POLICIES.md`.
-      Partial unroll measured at T=6 (prediction for K=3 within 0.15%);
-      skipping the last step is free and faster (`LAST_STEP.md`).
-- [x] Latent split implemented (`latent`, `latent+internal`,
-      `latent+selective`) and first GPU run on the student cluster
-      (`results/student_cluster_2026-12-16_latent/`): audit ok, -11% memory
-      vs `unroll` for +1% time at width 512, T=2.
+- [x] Policies `off`, `unroll`, `internal`, `selective`, `unroll+internal`,
+      `unroll+selective` (`--ckpt_policy`), partial unroll (`--ckpt_unroll_steps`,
+      `plan_unroll_steps.py`), `--compile_layers`; outputs and gradients
+      identical in CPU tests; benchmark runner with audit and bootstrap intervals.
+- [x] First A100 study (Hatim, 2026-11-20), student-cluster profile (2026-11-26/27):
+      `POLICIES.md` (Background), `PROFILING.md`.
+- [x] Decision: no per-region/per-layer planner for one GPU (cost per GiB
+      stored is about equal everywhere); `unroll` near-optimal.
+- [x] Pareto study (Piora, 2026-12-15, `results/piora_2026-12-15_pareto/`;
+      `pareto_plot.py`): 240 launches, results in `POLICIES.md`. Partial unroll
+      measured at T=6 (K=3 within 0.15%); skipping the last step is free and
+      faster (`LAST_STEP.md`).
+- [x] Latent split (`latent`, `latent+internal`, `latent+selective`) and first
+      GPU run on the student cluster (`results/student_cluster_2026-12-16_latent/`):
+      audit ok, -11% memory vs `unroll` for +1% time at width 512, T=2.
 
 ## Open
 
@@ -56,7 +39,7 @@ on top of the pinned commit `288164d`.
 - [ ] Fewer fp32 casts (32% of saved memory is fp32): check accuracy impact
 - [ ] Whole-model `torch.compile` (with a memory budget): untested
 - [ ] Multi-GPU: recompute vs. storing halo data on a partitioned mesh;
-      per-GPU memory budget (see PLANNER.md; only then does a planner pay off)
+      per-GPU memory budget (see "Planner idea" below; only then does a planner pay off)
 - [ ] 0.25 degree: does one step fit at all (T=1, `off` and `internal`)?
 
 ## Next, in order (2026-12-16)
@@ -82,3 +65,26 @@ on top of the pinned commit `288164d`.
 3. 0.25 degree: does one step fit at all (T=1, `off` and `internal`)?
 4. Report: Pareto plot (`pareto_plot.py`), `POLICIES.md` as the base for the
    policy section, `LAST_STEP.md` for the last-step argument.
+
+## Planner idea (not implemented; only relevant for a partitioned mesh)
+
+On one GPU the profile shows no gain over partial unroll (every GNN layer
+costs about 140-165 ms of recompute per GiB it stores, `PROFILING.md`). It
+could pay off on a partitioned mesh, where each GPU has its own memory budget,
+subgraph sizes and halo data, which changes the recompute-vs-store trade-off.
+
+- Goal: pick a policy per GNN layer (`keep` | `selective` | `recompute`) and
+  the number of checkpointed steps K so each GPU fits its memory with minimal
+  recomputation. Today the policy is global (`--ckpt_policy`) plus
+  `--ckpt_unroll_steps`.
+- Inputs: memory per GPU and margin; per GPU local node/edge counts of every
+  graph level and halo sizes; widths, layers, T, precision.
+- Cost model: per layer, saved memory m_i and recompute time t_i per option;
+  peak = fixed + kept m_i + largest recomputed block; minimize sum t_i subject
+  to peak <= budget (greedy by MiB saved per ms, as in the Jane Street
+  approach). First version: `plan_unroll_steps.py` (step level only).
+- Hook points: `ARModel.update_checkpointing`,
+  `checkpointing.set_internal_checkpointing` (needs a per-layer mapping),
+  `ARModel.unroll_ckpt_func(..., step=i)`.
+- Open: store halo features (memory) or recompute them (repeats
+  communication)? Does 1.8x hold at 0.25 degree and on MI250X?

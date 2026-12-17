@@ -1,15 +1,11 @@
-# Is more checkpointing effort worth it? Profiling report, 2026-11-26
+# Profiling: is more checkpointing effort worth it? (2026-11-26/27)
 
 Question after the supervisor meeting: is `unroll` (checkpoint every forecast
 step) already the best strategy, or can we get memory that stays flat *and*
 runs faster than `unroll`? Data: `benchmarks/results/student_cluster_2026-11-26/`.
 
-> **Update 2026-12-16.** The conclusion below still holds for per-region
-> planning (no finer plan beats the straight line of partial unroll), but the
-> Pareto study refines "`unroll` is close to the best": leaving the last step
-> uncheckpointed is faster at the same memory (`LAST_STEP.md`), and
-> `unroll+internal` has lower memory at higher time. Current summary:
-> `POLICIES.md`.
+> Status 2026-12-17: per-region planning conclusion still holds; the
+> Pareto study refined it (`LAST_STEP.md`, `POLICIES.md`).
 
 Setup: GraphEFM, hierarchical graph, 1° data, bf16, one RTX 5060 Ti (16 GiB),
 width 512 (the reference width 1024 does not fit). One update of `off` (1
@@ -68,45 +64,23 @@ normalization).
 
 ## Conclusion
 
-- **`unroll` is close to the best checkpointing policy for this model.** Its
-  memory is flat in the number of steps and its peak is one step's recompute.
-  Finer policies (per layer, selective, per region) cannot beat the straight line
-  between `unroll` and `off`, because the cost per GiB is the same everywhere.
-- **A per-layer or Jane Street style planner is not worth building for the
-  single-GPU case** (prediction from one profile; not yet confirmed by a run that
-  keeps regions stored).
-- **Partial unroll is the practical tool** when memory is spare: with
-  `--ckpt_unroll_steps K` and `plan_unroll_steps.py`, each step left stored buys
-  time linearly.
-- **The remaining potential is in the forward pass itself.** Recompute costs
-  77% of an update and is bandwidth-bound. Compiling the GNN layers
-  (`--compile_layers`, update below) already gives about 8-9% time and 8-12%
-  memory for every policy; avoiding fp32 casts and not materializing the
-  per-edge concatenation could add more.
-- **A cut at the latent** (two checkpoint blocks per step) should lower the
-  peak at unchanged time. Predicted, untested.
+- **No finer plan beats the straight line of partial unroll**: the cost per GiB
+  stored is the same everywhere, so per-layer, per-region or Jane Street style
+  planning is not worth building for one GPU (prediction from this profile;
+  the partial-unroll sweep on the A100 later matched it within 0.15%).
+- **Recompute is 77% of an update and bandwidth-bound**; compiling the GNN
+  layers (below) gives 8-9% time and 8-12% memory for every policy. Fewer fp32
+  casts and not materializing the per-edge concatenation could add more.
+- The latent split and the last-step trick were tested afterwards:
+  `POLICIES.md`, `LAST_STEP.md`.
 
-## Open and caveats
+## Caveats
 
-- Single profile at 1°, width 512, one GPU type. The 0.25° production run may
-  have a different split.
+- One profile at 1 degree, width 512, one GPU type; 0.25 degree may split differently.
 - The GPU kernel profile recorded no GPU events on the student cluster. CPU time
-  shows 57% in dtype copies (733 conversions); this is unconfirmed and may be
-  waiting on the GPU. It could be repeated on Piora.
-- Why backward is about 3.5x cheaper than forward is still unexplained.
-- Not yet tested: keeping regions stored in a real run, whole-model
-  `torch.compile`, the latent-split block, multi-GPU (recompute vs. halo
-  communication).
-
-## Next steps
-
-1. Final benchmarking with Hatim on Piora (reference workload, d=1024):
-   partial unroll (`--ckpt_unroll_steps`, K sweep at T=4 and K=3 at T=6),
-   `--compile_layers` with `unroll`, and the GPU operation profile
-   (`KERNELS_ONLY=1`) to see what dominates the forward pass.
-2. Prototype the latent split and measure its peak.
-3. Hand the checkpoint knobs to the partitioning group, where recompute vs.
-   halo communication is the open question.
+  shows 57% in dtype copies (733 conversions), unconfirmed.
+- Why backward is about 3.5x cheaper than forward is still unexplained
+  (open item in `ROADMAP.md`).
 
 ## Update 2026-11-27: torch.compile of the GNN layers, and the nested growth
 
@@ -135,6 +109,3 @@ Data: `benchmarks/results/student_cluster_2026-11-27/`. Same GPU and width as ab
   forward pass `unroll+selective` holds about 8.4 MiB more per step in the CPU
   test, `unroll` and `unroll+internal` about 0.2 MiB. So nesting it under
   `unroll` reintroduces a per-step cost; one more reason to drop it.
-- Not yet tested: compile inside a full multi-step training run, whole-model
-  compile, partial unroll, and the GPU operation profile (needs Piora; no GPU
-  events were recorded on the student cluster).

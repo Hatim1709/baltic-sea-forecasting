@@ -6,11 +6,11 @@ It answers, in plain words, the questions that would otherwise cost hours:
   * Is exactly one GPU visible, and is it the reference GPU (A100 80GB)?
   * Is the sample data where the training expects it?
   * Is the project's reference_workload.py found (needed for comparable runs)?
-  * Does torch.compile work here? (needed only for compile_budget_probe.py)
+  * Does torch.compile work here? (needed only for --compile_layers)
 
 Exit code: 0 = all fine, 1 = a blocking problem (do not start the benchmark),
 2 = only torch.compile is unavailable (the benchmark itself can still run;
-skip compile_budget_probe.py).
+--compile_layers will not).
 
 Usage (inside the GPU allocation, with the environment activated):
     PYTHONPATH=. python benchmarks/preflight.py --workdir WORKDIR
@@ -147,7 +147,7 @@ def check_compile(torch):
             (
                 COMPILE_FAIL,
                 "torch.compile does not work here "
-                f"({problem}). Skip compile_budget_probe.py; the "
+                f"({problem}). Do not use --compile_layers; the "
                 "checkpointing benchmark itself is unaffected.",
             )
         ]

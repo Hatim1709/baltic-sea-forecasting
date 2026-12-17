@@ -247,7 +247,8 @@ def test_pooling_two_sessions_keeps_session_means(tmp_path):
 def test_pilot_data_reproduces_published_numbers():
     rows = collect.read_launches(PILOT / "launches_t2.csv")
     table = by_variant(collect.build_points(rows, 6))
-    # RESULTS.md: off 1424 ms / 29692 MiB, unroll about 1.81x, internal 1.79x
+    # first A100 study (POLICIES.md): off 1424 ms / 29692 MiB,
+    # unroll about 1.81x, internal 1.79x
     assert table["off"]["time_ms_mean"] == pytest.approx(1424, rel=0.01)
     assert table["off"]["peak_alloc_mib_max"] == pytest.approx(29692, abs=2)
     ratios = {r["variant"]: r for r in collect.build_ratios(rows)}

@@ -1,7 +1,7 @@
 """
 Pick how many forecast steps to checkpoint for a given GPU memory budget.
 
-Background (measured on the reference workload, A100, d=1024, see RESULTS.md):
+Background (measured on the reference workload, A100, d=1024, see POLICIES.md):
 memory and time grow linearly with the number of forecast steps T.
   no checkpointing : peak = S + T * a          time = T * t
   every step ckpt. : peak = S + a              time = T * t * (1 + r)
