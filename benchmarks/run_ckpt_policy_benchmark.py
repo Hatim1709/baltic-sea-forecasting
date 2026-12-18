@@ -179,6 +179,44 @@ COMMON = shlex.split("""
 """)
 
 
+# Data scale of the study. "1deg" is the shared reference workload (sample
+# data in --workdir). "0p25" is the 0.25 degree data of the project (Piora:
+# /scratch/hatim1709/njord/data_0p25), run with the model of the team's 0.25
+# degree training jobs (experiments/results/2026-11-24-second-phase-0p25):
+# width 256 (grid/mesh 128, edge 32 = width/8), 6 processor layers, latent
+# dimension = width (the model default; the 1 degree workload uses 16), graph
+# global_cluster_analysis. No shared reference exists for it, so the reference
+# check is skipped there and the settings below are the record.
+SCALES = ("1deg", "0p25")
+DEFAULT_DATA_0P25 = "/scratch/hatim1709/njord/data_0p25"
+DEFAULT_WIDTH = {"1deg": 1024, "0p25": 256}
+
+
+def setting_flags(scale, data_dir, non_deterministic, width):
+    """
+    train_model flags that the data scale and the determinism setting add to
+    COMMON (argparse keeps the last occurrence of a flag, so these override).
+    """
+    flags = []
+    if scale == "0p25":
+        config = Path(data_dir or DEFAULT_DATA_0P25) / "configs"
+        flags += [
+            "--config_path",
+            str(config / "analysis_ocean.yaml"),
+            "--graph",
+            "global_cluster_analysis",
+            "--processor_layers",
+            "6",
+            "--latent_dim",
+            str(width),
+            "--hidden_dim_edge",
+            str(width // 8),
+        ]
+    if non_deterministic:
+        flags.append("--non_deterministic")
+    return shlex.join(flags)
+
+
 # ---------------------------------------------------------------- planning
 
 
@@ -301,7 +339,12 @@ def check_reference(module, args, policy):
         args.width, args.steps, policy, args.measured, args.extra_args
     )
     # Study settings of this benchmark, not part of the workload
-    for flag in ("--ckpt_policy", "--ckpt_unroll_steps", "--compile_layers"):
+    for flag in (
+        "--ckpt_policy",
+        "--ckpt_unroll_steps",
+        "--compile_layers",
+        "--non_deterministic",
+    ):
         candidate = without_flag(candidate, flag)
     try:
         reference = module.reference_args(
@@ -328,6 +371,13 @@ def check_reference(module, args, policy):
         buffer.getvalue().rstrip()
         + "\nCheckpointing is set by --ckpt_policy (not --grad_checkpointing);"
         " every launch is audited with the event counters."
+        + (
+            "\n--non_deterministic is a study setting and left out of this "
+            "comparison; the reference runs are deterministic, so ratios "
+            "to them are NOT like for like."
+            if "--non_deterministic" in args.extra_args
+            else ""
+        )
     )
     return not result["workload"], text
 
@@ -920,8 +970,19 @@ def resume_session(session, plan, args, reference_path):
             "ERROR: the plan (policies, launches, seed) differs from the "
             f"one stored in {session}/manifest.json; cannot resume."
         )
-    for key in ("width", "steps", "measured", "extra_args", "seed"):
-        if manifest["args"].get(key) != getattr(args, key):
+    old_defaults = {"scale": "1deg", "non_deterministic": False}
+    for key in (
+        "width",
+        "steps",
+        "measured",
+        "extra_args",
+        "seed",
+        "scale",
+        "non_deterministic",
+    ):
+        if manifest["args"].get(key, old_defaults.get(key)) != getattr(
+            args, key
+        ):
             raise SystemExit(
                 f"ERROR: --{key} differs from the stored session "
                 f"({manifest['args'].get(key)!r} vs {getattr(args, key)!r})"
@@ -990,8 +1051,30 @@ def parse_args(argv=None):
     parser.add_argument(
         "--width",
         type=int,
-        default=1024,
-        help="hidden_dim D; grid/mesh D/2, edge D/4",
+        default=None,
+        help="hidden_dim D; grid/mesh D/2, edge D/4 (default: 1024 for "
+        "--scale 1deg, 256 for --scale 0p25)",
+    )
+    parser.add_argument(
+        "--scale",
+        choices=SCALES,
+        default="1deg",
+        help="data of the study: 1deg = reference workload (sample_data/ in "
+        "--workdir); 0p25 = the 0.25 degree data (see --data_dir); the "
+        "reference check is skipped for it",
+    )
+    parser.add_argument(
+        "--data_dir",
+        default=None,
+        help="folder with configs/analysis_ocean.yaml and the 0.25 degree "
+        f"graph, for --scale 0p25 (default: {DEFAULT_DATA_0P25})",
+    )
+    parser.add_argument(
+        "--non_deterministic",
+        action="store_true",
+        help="pass --non_deterministic to train_model (deterministic "
+        "algorithms are otherwise forced and about 4x slower). Results are "
+        "then not comparable with the deterministic reference runs",
     )
     parser.add_argument(
         "--steps",
@@ -1058,7 +1141,10 @@ def parse_args(argv=None):
         metavar="SESSION_DIR",
         help="recompute the summary of a finished session",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.width is None:
+        args.width = DEFAULT_WIDTH[args.scale]
+    return args
 
 
 def summarize_only(args):
@@ -1076,6 +1162,22 @@ def main(argv=None):
     args = parse_args(argv)
     if args.summarize_only:
         return summarize_only(args)
+    args.extra_args = " ".join(
+        part
+        for part in (
+            setting_flags(
+                args.scale, args.data_dir, args.non_deterministic, args.width
+            ),
+            args.extra_args,
+        )
+        if part
+    )
+    if args.scale != "1deg" and not args.skip_reference_check:
+        print(
+            "Note: the shared reference workload is the 1 degree one; the "
+            "reference check is skipped for --scale", args.scale, "\n"
+        )
+        args.skip_reference_check = True
     if not args.workdir and not args.dry_run:
         raise SystemExit("--workdir is required")
     reference_path, reference_report, same_workload = None, None, None

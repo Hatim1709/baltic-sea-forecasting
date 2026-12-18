@@ -51,17 +51,36 @@
 # They are passed on by sbatch as ordinary environment variables, e.g.
 #   STAGES="selftest env roofline" sbatch benchmarks/piora_pareto.sbatch
 # Send back the printed tar.gz.
+#
+# FOLLOW-UP STUDIES (2026-12-18). STUDY selects a design in pareto_design.py:
+#   STUDY=pareto   (default) the finished 1 degree study above, unchanged
+#   STUDY=nondet   1 degree, width 1024, WITHOUT forced deterministic
+#                  algorithms, plus the latent policies. Stages t6_nd t2_nd
+#                  t1_nd, 8 launches per variant, results go to ckpt_nondet.
+#   STUDY=q025     0.25 degree data (analysis_ocean.yaml, graph
+#                  global_cluster_analysis, width 256, 6 processor layers),
+#                  non-deterministic, latent policies included. Stages t1_q
+#                  t2_q, 3 launches per variant (launch time at 0.25 degree is
+#                  not known yet: run "STAGES=t1_q" first and look at the
+#                  durations), results go to ckpt_q025. Needs DATA_0P25.
+# Examples:
+#   STUDY=nondet sbatch benchmarks/piora_pareto.sbatch
+#   STUDY=q025 STAGES="env preflight t1_q" sbatch benchmarks/piora_pareto.sbatch
+# The stage list of a follow-up study is env, preflight, its benchmark
+# stages, collect (selftest/roofline/work/profile can be added to STAGES by
+# hand; they use the 1 degree data).
 
 set -u
 
-STAGES=${STAGES:-"selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect"}
-LAUNCHES=${LAUNCHES:-8}
-WIDTH=${WIDTH:-1024}
+STUDY=${STUDY:-pareto}
+DATA_0P25=${DATA_0P25:-/scratch/hatim1709/njord/data_0p25}   # for STUDY=q025
+
 MEASURED=${MEASURED:-20}        # after 5 warmup updates (25 per launch)
 ROOFLINE_LAUNCHES=${ROOFLINE_LAUNCHES:-5}
 WORKDIR=${WORKDIR:-/scratch/hatim1709/njord}   # contains sample_data/
 VENV=${VENV:-/home/hatim1709/.venvs/njord-learning}
-OUT=${OUT:-$WORKDIR/ckpt_pareto}
+if [ "$STUDY" = pareto ]; then OUT_NAME=ckpt_pareto; else OUT_NAME=ckpt_$STUDY; fi
+OUT=${OUT:-$WORKDIR/$OUT_NAME}
 DRY_RUN=${DRY_RUN:-0}
 FORCE=${FORCE:-0}
 RETRY_FAILED=${RETRY_FAILED:-0}  # 1: run failed/timed-out launches again (old attempt kept)
@@ -85,6 +104,18 @@ else
     [ -f "$VENV/bin/activate" ] || die "virtual environment not found: $VENV"
     source "$VENV/bin/activate"
 fi
+python "$DESIGN" --study "$STUDY" --stages > /dev/null 2>&1 \
+    || die "unknown STUDY '$STUDY' (pareto, nondet or q025)"
+if [ "$STUDY" = pareto ]; then
+    DEFAULT_STAGES="selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect"
+else
+    DEFAULT_STAGES="env preflight $(python "$DESIGN" --study "$STUDY" --stages) collect"
+fi
+STAGES=${STAGES:-$DEFAULT_STAGES}
+LAUNCHES=${LAUNCHES:-$(python "$DESIGN" --study "$STUDY" --default_launches)}
+WIDTH=${WIDTH:-$(python "$DESIGN" --study "$STUDY" --width)}
+TIMEOUT=${TIMEOUT:-$(python "$DESIGN" --study "$STUDY" --timeout)}   # seconds per launch
+RUNNER_FLAGS=$(python "$DESIGN" --study "$STUDY" --runner_flags)
 export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 export WANDB_MODE=offline
 # torch.compile needs a C++ compiler; the gcc module on Piora is broken.
@@ -100,7 +131,7 @@ ABORT=0
 
 # The design is written once and checked on every resubmission, so that the
 # analysis can tell exactly what was planned.
-python "$DESIGN" --launches "$LAUNCHES" --dump > "$OUT/pareto_design.new.json" \
+python "$DESIGN" --study "$STUDY" --launches "$LAUNCHES" --dump > "$OUT/pareto_design.new.json" \
     || die "cannot read the design"
 if [ -f "$OUT/pareto_design.json" ] && ! cmp -s "$OUT/pareto_design.json" "$OUT/pareto_design.new.json"; then
     die "the design (launches or code) differs from the one this study started with: $OUT/pareto_design.json. Use the same LAUNCHES and the same checkout, or choose a new OUT."
@@ -113,6 +144,7 @@ mv -f "$OUT/pareto_design.new.json" "$OUT/pareto_design.json"
     echo "branch    : $(git -C "$REPO" branch --show-current)"
     echo "commit    : $(git -C "$REPO" rev-parse HEAD)"
     echo "dirty     : $(git -C "$REPO" status --porcelain | wc -l) changed files"
+    echo "study     : $STUDY (runner flags: ${RUNNER_FLAGS:-none}; timeout $TIMEOUT s per launch)"
     echo "stages    : $STAGES"
     echo "launches  : $LAUNCHES per variant, $MEASURED measured updates, width $WIDTH"
     echo "output    : $OUT"
@@ -136,7 +168,7 @@ finish() {
         [ -f "$OUT/$s.done" ] || remaining="$remaining $s"
     done
     if [ "$DRY_RUN" != 1 ]; then
-        tarball="$WORKDIR/ckpt_pareto_$STAMP.tar.gz"
+        tarball="$WORKDIR/${OUT_NAME}_$STAMP.tar.gz"
         # allocator snapshots and anything over 50 MB stay out of the tarball
         find "$OUT" -type f \( -name '*.pickle' -o -size +50M \) -print > "$OUT/excluded_from_tarball.txt"
         tar czf "$tarball" --exclude-from="$OUT/excluded_from_tarball.txt" \
@@ -204,6 +236,13 @@ PY
 }
 
 stage_preflight() {
+    if [ "$STUDY" = q025 ]; then
+        local graph="$DATA_0P25/configs/graphs/global_cluster_analysis"
+        [ -f "$DATA_0P25/configs/analysis_ocean.yaml" ] \
+            || { echo "missing $DATA_0P25/configs/analysis_ocean.yaml (set DATA_0P25)"; ABORT=1; return 1; }
+        [ -d "$graph" ] || { echo "missing graph folder $graph"; ABORT=1; return 1; }
+        echo "0.25 degree data found in $DATA_0P25"
+    fi
     python "$REPO/benchmarks/preflight.py" --workdir "$WORKDIR" 2>&1 \
         | tee "$OUT/preflight.txt"
     local rc=${PIPESTATUS[0]}
@@ -250,21 +289,26 @@ stage_bench() {
     if [ "$name" = t6_compile ] && [ -f "$OUT/compile_unavailable" ]; then
         echo "skipped: torch.compile is unavailable here (see preflight.txt)"; return 0
     fi
-    steps=$(python "$DESIGN" --steps "$name") || return 1
-    variants=$(python "$DESIGN" --variants "$name") || return 1
-    seed=$(python "$DESIGN" --seed "$name") || return 1
+    steps=$(python "$DESIGN" --study "$STUDY" --steps "$name") || return 1
+    variants=$(python "$DESIGN" --study "$STUDY" --variants "$name") || return 1
+    seed=$(python "$DESIGN" --study "$STUDY" --seed "$name") || return 1
     [ "$DRY_RUN" = 1 ] && dry="--dry_run"
     [ "$RETRY_FAILED" = 1 ] && retry="--retry_failed"
     # shellcheck disable=SC2086  (variants is a word list)
+    local data=""
+    [ "$STUDY" = q025 ] && data="--data_dir $DATA_0P25"
+    # shellcheck disable=SC2086  (RUNNER_FLAGS and data are word lists)
     python "$REPO/benchmarks/run_ckpt_policy_benchmark.py" \
         --workdir "$WORKDIR" --session_dir "$OUT/$name" \
         --width "$WIDTH" --steps "$steps" --launches "$LAUNCHES" \
-        --measured "$MEASURED" --seed "$seed" $retry --policies $variants $dry
+        --measured "$MEASURED" --seed "$seed" --timeout "$TIMEOUT" \
+        $RUNNER_FLAGS $data $retry --policies $variants $dry
 }
 
 stage_collect() {
     python "$REPO/benchmarks/pareto_collect.py" --root "$OUT" \
-        --output_dir "$OUT/collected" --design_launches "$LAUNCHES"
+        --output_dir "$OUT/collected" --design_launches "$LAUNCHES" \
+        --study "$STUDY"
 }
 
 for stage in $STAGES; do
@@ -276,7 +320,7 @@ for stage in $STAGES; do
         roofline)   run_stage roofline stage_roofline ;;
         work)       run_stage work stage_work ;;
         profile)    run_stage profile stage_profile ;;
-        t6_main|t2_main|t1_main|t6_compile) run_stage "$stage" stage_bench "$stage" ;;
+        t6_main|t2_main|t1_main|t6_compile|t6_nd|t2_nd|t1_nd|t1_q|t2_q) run_stage "$stage" stage_bench "$stage" ;;
         collect)    FORCE_SAVE=$FORCE; FORCE=1; run_stage collect stage_collect; FORCE=$FORCE_SAVE ;;
         *) die "unknown stage '$stage' (see the header of this file)" ;;
     esac

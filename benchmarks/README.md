@@ -51,9 +51,9 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 | `profile_peak.py`, `dinfk_profile_peak.sbatch` | profile one update of `off` (1 step) and `unroll` (2 steps) on any one GPU; student-cluster job script |
 | `analyze_profile.py`, `analyze_snapshot.py` | read the profile: phase peaks, memory and time per region, prediction for keeping regions stored; what was alive at the peak |
 | `plan_unroll_steps.py` | K for a memory budget (linear model fitted on the A100 data) |
-| `PARETO.md`, `pareto_design.py`, `piora_pareto.sbatch` | memory/time Pareto study: design, one resumable Slurm job (about 12 GPU hours in stages), instructions for Hatim |
+| `PARETO.md`, `pareto_design.py`, `piora_pareto.sbatch` | memory/time Pareto study: design, one resumable Slurm job (about 12 GPU hours in stages), instructions for Hatim; `STUDY=nondet` / `STUDY=q025` select the follow-up studies (non-deterministic, latent, 0.25 degree) |
 | `roofline_probe.py`, `forward_work.py` | measured peak bandwidth/compute of the GPU; FLOPs and bytes of one update (roofline); both have `--selftest` |
-| `pareto_collect.py` | launches to tables: means with 95% bootstrap intervals, Pareto status, paired ratios, roofline bounds |
+| `pareto_collect.py` (`--study`) | launches to tables: means with 95% bootstrap intervals, Pareto status, paired ratios, roofline bounds |
 | `pareto_plot.py` | the Pareto plot from `pareto_points.csv`: intervals on both axes, frontier, partial-unroll path; instructions in `PARETO.md` |
 | `POLICIES.md`, `LAST_STEP.md` | overview of all policies with main results; explanation of the last-step trick |
 | `results/` | raw outputs: `piora_2026-11-20/` (Hatim's first A100 run), `piora_2026-12-15_pareto/` (Pareto study), `student_cluster_2026-11-26/`, `student_cluster_2026-11-27/` (profiling), `student_cluster_2026-12-16_latent/` (first run of `latent`) |

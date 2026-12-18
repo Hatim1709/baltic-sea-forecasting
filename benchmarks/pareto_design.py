@@ -93,23 +93,151 @@ STAGES = {
 }
 DEFAULT_STAGES = list(STAGES)
 
+# Follow-up studies (2026-12-18), each with its own stages and settings. The
+# first study ("pareto", above) is finished and its design is unchanged, so
+# its hash and its resumable session stay valid. The follow-ups differ in:
+#   * non-deterministic training (train_model --non_deterministic; the first
+#     study ran with deterministic algorithms forced on, about 4x slower
+#     updates), and
+#   * the latent-split policies (latent, latent+internal), and for "q025"
+#   * the 0.25 degree data at the width of the team's 0.25 degree training
+#     jobs (256; width 1024 does not fit one GPU there, to be checked).
+# Run time at 0.25 degree is unknown: run t1_q first and look.
+STAGES_NONDET = {
+    "t6_nd": {
+        "steps": 6,
+        "seed": 20261211,
+        "variants": [
+            "off",
+            "unroll",
+            "unroll@k3",
+            "unroll@k5",
+            "internal",
+            "selective",
+            "unroll+internal",
+            "latent",
+            "latent+internal",
+        ],
+        "purpose": "main frontier again without forced determinism, with the "
+        "latent split",
+    },
+    "t2_nd": {
+        "steps": 2,
+        "seed": 20261212,
+        "variants": [
+            "off",
+            "unroll",
+            "unroll@k1",
+            "internal",
+            "unroll+internal",
+            "latent",
+            "latent+internal",
+        ],
+        "purpose": "two-step rollout without forced determinism, with the "
+        "latent split",
+    },
+    "t1_nd": {
+        "steps": 1,
+        "seed": 20261213,
+        "variants": [
+            "off",
+            "unroll",
+            "internal",
+            "selective",
+            "unroll+internal",
+            "latent",
+            "latent+internal",
+        ],
+        "purpose": "single step without forced determinism, with the "
+        "latent split",
+    },
+}
+STAGES_Q025 = {
+    "t1_q": {
+        "steps": 1,
+        "seed": 20261214,
+        "variants": [
+            "off",
+            "unroll",
+            "internal",
+            "unroll+internal",
+            "latent",
+            "latent+internal",
+        ],
+        "purpose": "does one forecast step fit at 0.25 degree, and which "
+        "policy makes it fit? (run this stage first)",
+    },
+    "t2_q": {
+        "steps": 2,
+        "seed": 20261215,
+        "variants": [
+            "off",
+            "unroll",
+            "unroll@k1",
+            "internal",
+            "unroll+internal",
+            "latent",
+            "latent+internal",
+        ],
+        "purpose": "two-step rollout at 0.25 degree",
+    },
+}
 
-def planned_launches(launches=DEFAULT_LAUNCHES, stages=None):
+STUDIES = {
+    "pareto": {
+        "stages": STAGES,
+        "width": WIDTH,
+        "runner_flags": "",
+        "launches": DEFAULT_LAUNCHES,
+        "timeout": 900,
+    },
+    "nondet": {
+        "stages": STAGES_NONDET,
+        "width": WIDTH,
+        "runner_flags": "--non_deterministic",
+        "launches": DEFAULT_LAUNCHES,
+        "timeout": 900,
+    },
+    "q025": {
+        "stages": STAGES_Q025,
+        "width": 256,
+        "runner_flags": "--scale 0p25 --non_deterministic",
+        "launches": 3,
+        "timeout": 2400,
+    },
+}
+
+
+def stages_of(study="pareto"):
+    return STUDIES[study]["stages"]
+
+
+def find_stage(name):
+    """(study, stage dict) of a stage name; names are unique over studies"""
+    for study, spec in STUDIES.items():
+        if name in spec["stages"]:
+            return study, spec["stages"][name]
+    raise KeyError(name)
+
+
+def planned_launches(launches=DEFAULT_LAUNCHES, stages=None, study="pareto"):
     """
     Flat list of (stage, steps, variant, launches) the study should contain.
     """
+    all_stages = stages_of(study)
     rows = []
-    for name in stages or DEFAULT_STAGES:
-        stage = STAGES[name]
+    for name in stages or list(all_stages):
+        stage = all_stages[name]
         for variant in stage["variants"]:
             rows.append((name, stage["steps"], variant, launches))
     return rows
 
 
-def design(launches=DEFAULT_LAUNCHES):
+def design(launches=DEFAULT_LAUNCHES, study="pareto"):
     """The whole design as a JSON-able dict, with a content hash"""
+    spec = STUDIES[study]
     body = {
-        "width": WIDTH,
+        "width": spec["width"],
         "measured_updates_per_launch": MEASURED,
         "warmup_updates_per_launch": 5,
         "launches_per_variant": launches,
@@ -117,32 +245,54 @@ def design(launches=DEFAULT_LAUNCHES):
         "bootstrap_draws": BOOTSTRAP_DRAWS,
         "precision_target_relative_half_width": PRECISION_TARGET,
         "analysis_seed": ANALYSIS_SEED,
-        "stages": STAGES,
+        "stages": spec["stages"],
     }
+    if study != "pareto":  # the first study keeps its original hash
+        body["study"] = study
+        body["runner_flags"] = spec["runner_flags"]
     text = json.dumps(body, sort_keys=True)
     return {**body, "sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--launches", type=int, default=DEFAULT_LAUNCHES)
+    parser.add_argument("--study", default="pareto", choices=list(STUDIES))
+    parser.add_argument("--launches", type=int, default=None)
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--variants", metavar="STAGE", help="print variants")
     what.add_argument("--steps", metavar="STAGE", help="print rollout length")
     what.add_argument("--seed", metavar="STAGE", help="print the run-order seed")
     what.add_argument("--stages", action="store_true", help="print stage names")
     what.add_argument("--dump", action="store_true", help="print design JSON")
+    what.add_argument("--width", action="store_true", help="print the width")
+    what.add_argument(
+        "--runner_flags", action="store_true", help="print runner flags"
+    )
+    what.add_argument(
+        "--default_launches", action="store_true", help="print launches"
+    )
+    what.add_argument("--timeout", action="store_true", help="print timeout")
     args = parser.parse_args(argv)
+    spec = STUDIES[args.study]
+    launches = args.launches or spec["launches"]
     if args.variants:
-        print(" ".join(STAGES[args.variants]["variants"]))
+        print(" ".join(stages_of(args.study)[args.variants]["variants"]))
     elif args.steps:
-        print(STAGES[args.steps]["steps"])
+        print(stages_of(args.study)[args.steps]["steps"])
     elif args.seed:
-        print(STAGES[args.seed]["seed"])
+        print(stages_of(args.study)[args.seed]["seed"])
     elif args.stages:
-        print(" ".join(DEFAULT_STAGES))
+        print(" ".join(stages_of(args.study)))
+    elif args.width:
+        print(spec["width"])
+    elif args.runner_flags:
+        print(spec["runner_flags"])
+    elif args.default_launches:
+        print(spec["launches"])
+    elif args.timeout:
+        print(spec["timeout"])
     else:
-        print(json.dumps(design(args.launches), indent=2))
+        print(json.dumps(design(launches, args.study), indent=2))
 
 
 if __name__ == "__main__":

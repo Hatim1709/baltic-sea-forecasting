@@ -732,6 +732,14 @@ def main(input_args=None):
         "neural_lam/compile_layers.py (default: False)",
     )
     parser.add_argument(
+        "--non_deterministic",
+        action="store_true",
+        help="Do not force deterministic algorithms in the Lightning "
+        "Trainer. Deterministic mode (the default, as before) makes updates "
+        "much slower; use this for speed and memory benchmarks "
+        "(default: False)",
+    )
+    parser.add_argument(
         "--limit_train_batches",
         type=float,
         default=None,
@@ -1173,7 +1181,7 @@ def main(input_args=None):
             cbs.extend(extra_callbacks)
         return pl.Trainer(
             max_epochs=max_epochs,
-            deterministic=True,
+            deterministic=not args.non_deterministic,
             strategy=strategy,
             accelerator=device_name,
             num_nodes=args.num_nodes,

@@ -24,12 +24,10 @@ on top of the pinned commit `288164d`.
 
 ## Open
 
-- [ ] Re-run the key variants with deterministic mode off (it is hard-coded
-      on in `train_model.py`; all A100 numbers are with it on, about 4x slower
-      updates). Check whether the frontier changes.
-- [ ] `latent` and `latent+internal` on the A100 with the Pareto design
-      (8 launches, T=2 and T=6); `tests/test_latent_split.py` on a machine
-      with torch and the 1 degree data.
+- [ ] Run the follow-up studies (`STUDY=nondet`, `STUDY=q025` of
+      `piora_pareto.sbatch`, `PARETO.md`): deterministic mode off, latent
+      policies on the A100, and 0.25 degree. Scripts ready 2026-12-18, not run.
+      `tests/test_latent_split.py` still needs a machine with torch.
 - [ ] `--compile_layers` with checkpointing fails (`CheckpointError`: 750 vs
       585 tensors saved); fix or document. `off+compile` works (0.934x time).
 - [ ] Roofline: the measured backward (143 ms) is below the computed bound
@@ -44,8 +42,9 @@ on top of the pinned commit `288164d`.
 
 ## Next, in order (2026-12-16)
 
-1. One Piora job (Hatim): the key variants with deterministic mode off, plus
-   `latent` and `latent+internal` at T=2 and T=6 with 8 launches.
+1. Piora jobs (Hatim): `STUDY=nondet` (deterministic mode off, latent
+   policies, 8 launches) and `STUDY=q025` (0.25 degree, T=1 first); see
+   `PARETO.md`.
 2. Multi-GPU (graph-parallel code on `global-model`, PR #2 and later):
    - Merging `global-model` into `nils` conflicts only in `train_model.py`
      (trial merge, 2026-12-15); `graph_efm.py` merges, but the latent split
@@ -62,7 +61,7 @@ on top of the pinned commit `288164d`.
      record per-GPU peak memory and halo sizes. At 0.25 degree one step's
      activations are probably about 16x larger (extrapolation), so even
      `internal` cannot fit it on one 80 GB GPU; sharding is what makes it fit.
-3. 0.25 degree: does one step fit at all (T=1, `off` and `internal`)?
+3. 0.25 degree: `STUDY=q025` stage `t1_q` answers whether one step fits.
 4. Report: Pareto plot (`pareto_plot.py`), `POLICIES.md` as the base for the
    policy section, `LAST_STEP.md` for the last-step argument.
 

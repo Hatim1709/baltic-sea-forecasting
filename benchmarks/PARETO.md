@@ -176,3 +176,51 @@ Not drawn yet: the roofline panel with the measured ceilings and bounds
   classification and arithmetic of the two GPU tools. **Not executed:** the
   torch dispatch counter and the microbenchmarks (their `--selftest` is for
   the first quick run), and any real GPU launch of the new variants.
+
+## Follow-up studies (2026-12-18): non-deterministic, latent, 0.25 degree
+
+The first study ran with deterministic algorithms forced on (about 4x slower
+updates) and without the latent policies. Two further designs live in
+`pareto_design.py`; `piora_pareto.sbatch` selects one with `STUDY`. The first
+study (`STUDY=pareto`, default) and its design hash are unchanged.
+
+| `STUDY` | data / model | settings | stages | launches |
+|---|---|---|---|---|
+| `nondet` | 1 degree, width 1024 | `--non_deterministic` | `t6_nd`, `t2_nd`, `t1_nd` | 8 |
+| `q025` | 0.25 degree, width 256 | `--scale 0p25 --non_deterministic` | `t1_q`, `t2_q` | 3 |
+
+Both add `latent` and `latent+internal` to the policies of the first study
+(`nondet`: also `unroll@k3` and `unroll@k5` at T=6; `q025`: no `selective`).
+
+- `--non_deterministic` is a new `train_model.py` switch; without it nothing
+  changes (the Trainer still gets `deterministic=True`). Results of this mode
+  are not comparable with the deterministic reference runs, and the runner
+  leaves the flag out of the reference check and says so.
+- `--scale 0p25` (runner option) uses `analysis_ocean.yaml`, graph
+  `global_cluster_analysis`, width 256 with grid/mesh 128 and edge 32, 6
+  processor layers and latent dimension = width: the model of the team's 0.25
+  degree training jobs (`experiments/results/2026-11-24-second-phase-0p25`),
+  not the 1 degree reference. There is no shared reference for it, so the
+  reference check is skipped. Data folder: `DATA_0P25`
+  (default `/scratch/hatim1709/njord/data_0p25`, needs `configs/`).
+- Not verified from here (no GPU, no 0.25 degree data in this sandbox): that
+  the graph name resolves under the data folder, that one step fits one A100,
+  and how long a launch takes. Out-of-memory launches are recorded as results.
+  Run `t1_q` first and read the durations before starting `t2_q`.
+
+```bash
+cd ~/njord-dphpc/external/njord && git fetch origin && git switch nils && git pull --ff-only
+module load slurm/slurm/23.02.7
+STUDY=nondet sbatch benchmarks/piora_pareto.sbatch                 # 1 degree, about 3 h
+STUDY=q025 STAGES="env preflight t1_q" sbatch benchmarks/piora_pareto.sbatch
+# afterwards, if t1_q looked fine:
+STUDY=q025 STAGES="env t2_q collect" sbatch benchmarks/piora_pareto.sbatch
+```
+
+Resubmit the same command until it prints `ALL STAGES DONE`. Results go to
+`ckpt_nondet` and `ckpt_q025` next to `ckpt_pareto`. Plot with
+`pareto_plot.py` as before (`--points ckpt_<study>/collected/pareto_points.csv`).
+The run time of the `nondet` study is an estimate (the first study took about
+12 GPU hours with deterministic mode and 6 T-values; without it updates should
+be several times faster).
+

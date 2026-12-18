@@ -255,16 +255,20 @@ def classify(points, column, subset):
                 p[column + "_by"] = ""
 
 
-def planned_by_point(launches):
+def planned_by_point(launches, study="pareto"):
     """{(steps, variant): launches planned over ALL stages that list it}"""
     planned = defaultdict(int)
-    for _, steps, variant, count in design.planned_launches(launches):
+    for _, steps, variant, count in design.planned_launches(
+        launches, study=study
+    ):
         planned[(steps, variant)] += count
     return planned
 
 
-def build_points(rows, launches, target=design.PRECISION_TARGET):
-    planned = planned_by_point(launches)
+def build_points(
+    rows, launches, target=design.PRECISION_TARGET, study="pareto"
+):
+    planned = planned_by_point(launches, study)
     groups = defaultdict(list)
     for row in rows:
         groups[(row["steps"], row["policy"])].append(row)
@@ -490,6 +494,9 @@ def main(argv=None):
     parser.add_argument("--design_launches", type=int,
                         default=design.DEFAULT_LAUNCHES,
                         help="launches per variant the design asked for")
+    parser.add_argument("--study", default="pareto",
+                        choices=list(design.STUDIES),
+                        help="design the launches belong to (pareto_design.py)")
     args = parser.parse_args(argv)
 
     launches, roofline, work = [], list(args.roofline), list(args.work)
@@ -508,7 +515,7 @@ def main(argv=None):
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    points = build_points(rows, args.design_launches)
+    points = build_points(rows, args.design_launches, study=args.study)
     write_csv(out / "pareto_points.csv", points)
     ratios = build_ratios(rows)
     write_csv(out / "pareto_ratios.csv", ratios)

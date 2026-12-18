@@ -78,6 +78,111 @@ def test_stage_seeds_are_distinct():
     assert len(set(seeds)) == len(seeds)
 
 
+# ------------------------------------------------ follow-up studies (12-18)
+
+
+def all_followup_stages():
+    for study in ("nondet", "q025"):
+        for name, stage in design.stages_of(study).items():
+            yield study, name, stage
+
+
+def test_first_study_design_hash_is_unchanged():
+    # Recorded in the finished study (pareto_design.json of the A100 run);
+    # the follow-up studies must not change it.
+    assert design.design(8)["sha256"] == (
+        "be960543cae20a5d1d43b2254320ce50456bcb7a2a53f7b717d856f663707738"
+    )
+
+
+def test_followup_variants_are_valid_for_the_runner():
+    for _, name, stage in all_followup_stages():
+        for variant in stage["variants"]:
+            parsed = runner.parse_variant(variant)
+            if parsed["k"] is not None:
+                assert parsed["k"] < stage["steps"], (name, variant)
+        assert len(set(stage["variants"])) == len(stage["variants"])
+        assert "off" in stage["variants"]  # the paired reference
+        assert {"latent", "latent+internal"} <= set(stage["variants"])
+
+
+def test_stage_names_and_seeds_are_unique_over_all_studies():
+    names, seeds = [], []
+    for spec in design.STUDIES.values():
+        names += list(spec["stages"])
+        seeds += [stage["seed"] for stage in spec["stages"].values()]
+    assert len(set(names)) == len(names)
+    assert len(set(seeds)) == len(seeds)
+    # the job script and the collector look at stage folders called t*
+    assert all(name.startswith("t") for name in names)
+
+
+def test_followup_design_records_its_settings():
+    nondet = design.design(8, "nondet")
+    q025 = design.design(3, "q025")
+    assert nondet["runner_flags"] == "--non_deterministic"
+    assert "--scale 0p25" in q025["runner_flags"] and q025["width"] == 256
+    assert len({nondet["sha256"], q025["sha256"]}) == 2
+    assert design.find_stage("t1_q")[0] == "q025"
+
+
+def test_planned_launches_per_study():
+    rows = design.planned_launches(3, study="q025")
+    assert {r[0] for r in rows} == {"t1_q", "t2_q"}
+    assert collect.planned_by_point(3, "q025")[(1, "latent")] == 3
+
+
+def test_setting_flags():
+    assert runner.setting_flags("1deg", None, False, 1024) == ""
+    assert runner.setting_flags("1deg", None, True, 1024) == (
+        "--non_deterministic"
+    )
+    flags = runner.setting_flags("0p25", "/data", True, 256).split()
+    assert flags[flags.index("--config_path") + 1] == (
+        "/data/configs/analysis_ocean.yaml"
+    )
+    assert flags[flags.index("--graph") + 1] == "global_cluster_analysis"
+    assert flags[flags.index("--hidden_dim_edge") + 1] == "32"
+    assert flags[flags.index("--latent_dim") + 1] == "256"
+    assert "--non_deterministic" in flags
+
+
+def test_runner_dry_run_for_the_025_scale(capsys):
+    runner.main(
+        [
+            "--dry_run",
+            "--scale",
+            "0p25",
+            "--non_deterministic",
+            "--launches",
+            "1",
+            "--steps",
+            "1",
+            "--policies",
+            "latent",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert "reference check is skipped" in out
+    command = out.strip().splitlines()[-1].split()
+    # the later (0.25 degree) value wins in argparse: it comes last
+    assert command[len(command) - 1 - command[::-1].index("--graph") + 1] == (
+        "global_cluster_analysis"
+    )
+    assert "--non_deterministic" in command
+    assert command[command.index("--hidden_dim") + 1] == "256"
+
+
+def test_non_deterministic_flag_can_be_stripped_before_the_comparison():
+    args = runner.training_args(
+        1024, 2, "off", 20, runner.setting_flags("1deg", None, True, 1024)
+    )
+    assert "--non_deterministic" in args
+    assert "--non_deterministic" not in runner.without_flag(
+        args, "--non_deterministic"
+    )
+
+
 # ------------------------------------------------------------- synthetic data
 
 FIELDS = (
