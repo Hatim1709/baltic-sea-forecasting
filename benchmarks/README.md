@@ -52,6 +52,7 @@ steps; choose K with `plan_unroll_steps.py`), `--compile_layers`
 | `analyze_profile.py`, `analyze_snapshot.py` | read the profile: phase peaks, memory and time per region, prediction for keeping regions stored; what was alive at the peak |
 | `plan_unroll_steps.py` | K for a memory budget (linear model fitted on the A100 data) |
 | `PARETO.md`, `pareto_design.py`, `piora_pareto.sbatch` | memory/time Pareto study: design, one resumable Slurm job (about 12 GPU hours in stages), instructions for Hatim; `STUDY=nondet` / `STUDY=q025` select the follow-up studies (non-deterministic, latent, 0.25 degree) |
+| `compile_ckpt_check.sbatch`, `compile_ckpt_verdict.py` | 1 h check on one GPU that `--compile_layers` works with every checkpoint policy; prints PASS/FAIL per launch with reason and fix, and which policies work with compile (`QUICK=1`: about 10 min) |
 | `roofline_probe.py`, `forward_work.py` | measured peak bandwidth/compute of the GPU; FLOPs and bytes of one update (roofline); both have `--selftest` |
 | `pareto_collect.py` (`--study`) | launches to tables: means with 95% bootstrap intervals, Pareto status, paired ratios, roofline bounds |
 | `pareto_plot.py` | the Pareto plot from `pareto_points.csv`: intervals on both axes, frontier, partial-unroll path; instructions in `PARETO.md` |

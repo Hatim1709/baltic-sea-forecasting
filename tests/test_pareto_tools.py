@@ -183,6 +183,41 @@ def test_non_deterministic_flag_can_be_stripped_before_the_comparison():
     )
 
 
+def test_compile_verdict_names_checkpoint_errors(tmp_path):
+    verdict = load("compile_ckpt_verdict")
+    session = tmp_path / "s"
+    for run, status, log in (
+        ("01_off_r1", "completed", "fine"),
+        ("02_unroll-compile_r1", "audit_failed", "torch.utils.checkpoint."
+         "CheckpointError: A different number of tensors was saved"),
+    ):
+        (session / run).mkdir(parents=True)
+        (session / run / "train.log").write_text(log)
+    header = (
+        "run,repeat,policy,width,forecast_steps,status,returncode,"
+        "measured_steps,mean_ms,median_ms,stdev_ms,peak_allocated_mib,"
+        "peak_reserved_mib,layer_calls,layer_blocks,unroll_blocks,"
+        "layer_executions_plain_forward,max_rel_loss_diff_vs_off,"
+        "audit_problems,process_seconds"
+    )
+    (session / "launches.csv").write_text(
+        header + "\n"
+        "01_off_r1,1,off,512,2,completed,0,5,1400,1400,0,13000,14000,42,0,0,"
+        "42,0.0,,60\n"
+        "02_unroll-compile_r1,1,unroll+compile,512,2,audit_failed,0,5,,,,,,,"
+        ",,,,CheckpointError,60\n"
+    )
+    text, failures, support = verdict.report([session])
+    assert failures == 1
+    assert support == {"unroll": {"ok": 0, "broken": 1}}
+    assert "REASON:" in text and "FIX:" in text
+    assert "unroll               BROKEN" in text
+    assert "PASS  T=2  off" in text and "FAIL  T=2  unroll+compile" in text
+    assert "CheckpointError" in text and "VERDICT: FAIL" in text
+    assert verdict.report([tmp_path / "missing"])[1] == 1
+    assert verdict.main([str(session)]) == 1
+
+
 # ------------------------------------------------------------- synthetic data
 
 FIELDS = (
