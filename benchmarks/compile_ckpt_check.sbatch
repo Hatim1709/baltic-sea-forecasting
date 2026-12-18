@@ -3,10 +3,12 @@
 # checkpointing. The A100 study failed here (CheckpointError, 750 vs 585
 # tensors saved, torch 2.6, T=6, deterministic mode). This job asks which of
 # the circumstances matter, on the student cluster:
-#   A  T=2, deterministic (like the A100 study): unroll+compile first (the
-#      case that failed), then off, off+compile and the other compiled policies
+#   A  T=2, deterministic (like the A100 study): every policy, eager and with
+#      compile, including the nested ones that failed before (13 launches)
 #   B  T=6 (the A100 failure was at T=6), no `off` (does not fit 16 GiB)
 #   C  T=2 with --non_deterministic (the setting of the follow-up studies)
+# Result of the first run (2026-12-18): only the nested policies fail, see
+# benchmarks/results/student_cluster_2026-12-18_compile/.
 # Each session's verdict (PASS/FAIL, REASON, FIX, and which policies work with
 # --compile_layers) is printed as soon as that session ends; the job's exit
 # code is 0 only if everything passed. QUICK=1 runs session A only.
@@ -35,15 +37,19 @@ verdict() {
     [ "${PIPESTATUS[0]}" = 0 ] || STATUS=1
 }
 
-$RUN --output_dir $OUT/A_t2 --steps 2 --policies unroll+compile off off+compile \
-  internal+compile unroll+internal+compile latent+compile
+# train_model refuses the nested policies with compile; lift that to test them
+export NJORD_ALLOW_COMPILE_NESTED=1
+$RUN --output_dir $OUT/A_t2 --steps 2 --policies off off+compile unroll \
+  unroll+compile internal internal+compile latent latent+compile \
+  unroll+internal+compile unroll+selective+compile latent+internal+compile \
+  latent+selective+compile selective+compile
 verdict A_t2
 if [ "$QUICK" != 1 ]; then
   $RUN --output_dir $OUT/B_t6 --steps 6 --policies unroll unroll+compile \
-    unroll+internal+compile
+    internal+compile latent+compile
   verdict B_t6
   $RUN --output_dir $OUT/C_t2_nondet --steps 2 --non_deterministic \
-    --policies off unroll+compile unroll+internal+compile
+    --policies off unroll unroll+compile internal+compile latent+compile
   verdict C_t2_nondet
 fi
 

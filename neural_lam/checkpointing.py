@@ -63,6 +63,7 @@ in evaluation or under ``torch.no_grad()``.
 """
 
 # Standard library
+import os
 from functools import partial
 
 # Third-party
@@ -126,6 +127,37 @@ def policy_flags(policy, force_unroll, ar_steps_train):
             f"Unknown checkpoint policy '{policy}', choose from {CKPT_POLICIES}"
         )
     return _FIXED_POLICIES[policy]
+
+
+# --compile_layers together with NESTED checkpointing (a step-level block with
+# per-layer blocks inside: unroll+internal, unroll+selective, latent+internal,
+# latent+selective) stops with torch.utils.checkpoint.CheckpointError, after
+# minutes of compiling. Measured: unroll+internal on the A100 (torch 2.6,
+# deterministic, T=6) and on the student cluster (torch 2.8, T=2 and T=6,
+# deterministic or not). Each level alone works (unroll, internal, latent,
+# off; student cluster 2026-12-18). The other nested policies use the same
+# nesting and are treated alike until measured.
+COMPILE_NESTED_OVERRIDE = "NJORD_ALLOW_COMPILE_NESTED"
+
+
+def compile_conflict(policy, force_unroll=False, ar_steps_train=1):
+    """
+    Message (reason and fix) if --compile_layers is known not to work with
+    this policy, else None. Setting NJORD_ALLOW_COMPILE_NESTED=1 switches the
+    check off (used by benchmarks/compile_ckpt_check.sbatch to test it).
+    """
+    unroll, internal = policy_flags(policy, force_unroll, ar_steps_train)
+    if not (unroll and internal) or os.environ.get(COMPILE_NESTED_OVERRIDE):
+        return None
+    return (
+        f"--compile_layers does not work with --ckpt_policy {policy}: it "
+        "nests per-layer checkpoints inside step checkpoints, and the "
+        "recomputation then saves other tensors than the original forward "
+        "pass (torch.utils.checkpoint.CheckpointError; measured with torch "
+        "2.6 and 2.8). Fix: drop --compile_layers for this policy, or use "
+        "unroll, internal or latent, which work with it. To test it anyway "
+        f"set {COMPILE_NESTED_OVERRIDE}=1."
+    )
 
 
 def uses_latent_split(policy):

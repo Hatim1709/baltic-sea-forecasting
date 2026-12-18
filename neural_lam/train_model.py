@@ -1015,6 +1015,12 @@ def main(input_args=None):
     assert (
         args.ckpt_unroll_steps >= -1
     ), "--ckpt_unroll_steps must be -1 (all) or a number of steps >= 0"
+    if args.compile_layers:
+        conflict = checkpointing.compile_conflict(
+            args.ckpt_policy, args.grad_checkpointing, args.ar_steps_train
+        )
+        if conflict:  # fail at once, not after minutes of compiling
+            raise SystemExit(f"ERROR: {conflict}")
     assert args.model in MODELS, f"Unknown model: {args.model}"
     assert args.eval in (
         None,

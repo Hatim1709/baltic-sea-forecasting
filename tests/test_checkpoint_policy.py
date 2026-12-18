@@ -663,3 +663,21 @@ def test_nested_selective_keeps_matmul_outputs_of_every_step():
     assert growth["unroll"] < 0.1
     assert growth["unroll+internal"] < 0.1
     assert growth["unroll+selective"] > 10 * max(growth["unroll"], 0.01)
+
+
+def test_compile_is_refused_for_nested_policies_only(monkeypatch):
+    monkeypatch.delenv(checkpointing.COMPILE_NESTED_OVERRIDE, raising=False)
+    nested = {
+        "unroll+internal",
+        "unroll+selective",
+        "latent+internal",
+        "latent+selective",
+    }
+    for policy in checkpointing.CKPT_POLICIES:
+        conflict = checkpointing.compile_conflict(policy, False, 2)
+        assert (conflict is not None) == (policy in nested), policy
+        if conflict:
+            assert "Fix:" in conflict and policy in conflict
+    monkeypatch.setenv(checkpointing.COMPILE_NESTED_OVERRIDE, "1")
+    assert checkpointing.compile_conflict("unroll+internal") is None
+

@@ -139,11 +139,20 @@ cheap; worth an 8-launch A100 run for the report, not worth more tuning.
 ## `--compile_layers` (a switch, not a policy)
 
 `torch.compile` of the GNN layers. Without checkpointing (`off+compile`, T=6,
-A100): 0.934x time, 0.90x memory. **With `unroll` or `unroll+internal` it
-currently fails** (`CheckpointError`: the recompute saves 585 tensors, the
-original forward 750), so it cannot yet be combined with checkpointing.
-Student-cluster measurements at width 512 (-8..9% time, -8..12% memory) are in
-`PROFILING.md`.
+A100): 0.934x time, 0.90x memory. **With checkpointing it works for one level
+at a time and fails for nested policies.** Student cluster, 18 December
+(`results/student_cluster_2026-12-18_compile/`, torch 2.8, width 512): `unroll`,
+`internal` and `latent` with compile completed and passed the audit;
+`unroll+internal+compile` stops with `CheckpointError` (the recompute saves
+other tensors than the original forward), as it did on the A100 with torch 2.6
+(750 against 585 tensors). Determinism, T and torch version do not change it.
+`train_model` now refuses the nested policies with `--compile_layers` at
+start-up and names the fix (`checkpointing.compile_conflict`); the other
+nested ones (`unroll+selective`, `latent+internal`, `latent+selective`) are
+refused as well until measured. The compile speed-up on the student cluster
+(0.30x for `off+compile` in deterministic mode) is not understood yet; see
+that folder's README. Earlier measurements at width 512 (-8..9% time, -8..12%
+memory) are in `PROFILING.md`.
 
 ## Which one to use
 

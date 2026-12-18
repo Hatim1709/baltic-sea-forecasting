@@ -34,17 +34,23 @@ LOSS_LIMIT = 1e-2
 # (text in the log, reason, fix). The first match wins.
 DIAGNOSES = (
     (
+        "does not work with --ckpt_policy",
+        "Known combination: train_model refused it at start-up (nested "
+        "step + per-layer checkpoints with --compile_layers).",
+        "Use the policy without +compile, or unroll / internal / latent "
+        "with +compile. The check job lifts the refusal with "
+        "NJORD_ALLOW_COMPILE_NESTED=1 to test it.",
+    ),
+    (
         "CheckpointError",
         "PyTorch's check of checkpoint recomputation failed: the recomputed "
         "layer saved a different set of tensors than the original forward "
-        "pass (seen on the A100 with torch 2.6, 750 against 585 tensors). "
-        "The compiled layer behaves differently inside a checkpoint block.",
-        "Safe now: do not combine --compile_layers with this policy; use "
-        "plain --compile_layers only with `off` (about 7% faster there) and "
-        "drop the +compile variants from the checkpoint benchmarks. To "
-        "repair it: send the traceback (grep -A12 CheckpointError train.log) "
-        "and the torch version; a newer torch (this check ran on the "
-        "cluster's 2.8) may already be fine.",
+        "pass (A100, torch 2.6: 750 against 585 tensors). Measured so far "
+        "only for NESTED policies (step block with per-layer blocks "
+        "inside); unroll, internal and latent each work with compile.",
+        "Use this policy without --compile_layers. train_model now refuses "
+        "the nested combinations at once. To repair it: send the traceback "
+        "(grep -A12 CheckpointError train.log) and the torch version.",
     ),
     (
         "OutOfMemoryError",
@@ -83,6 +89,14 @@ def diagnose(text, row):
             "is slow on a busy GPU).",
             "Run the benchmark with a larger --timeout (seconds).",
         )
+    if " rows, expected " in (row.get("audit_problems") or ""):
+        return (
+            "The run ended before all updates were done (fewer updates "
+            "than requested): the data ran out or the process stopped.",
+            "Look at the end of train.log. With the sample data an epoch "
+            "has only 6 samples at T=6; the runner now uses epochs of 5 "
+            "batches (fixed 2026-12-18).",
+        )
     if row.get("audit_problems"):
         return (
             "The event counters do not match the policy: the policy did not "
@@ -116,6 +130,14 @@ def launch_verdict(session, row):
     return (not notes), "; ".join(notes) or "ok"
 
 
+def _number(text):
+    """a CSV number rounded to a whole number, or - if empty"""
+    try:
+        return f"{float(text):.0f}"
+    except (TypeError, ValueError):
+        return "-"
+
+
 def report(sessions):
     lines, failures, support = [], 0, {}
     for session in sessions:
@@ -133,8 +155,8 @@ def report(sessions):
             lines.append(
                 f"  {'PASS' if passed else 'FAIL'}  T={row['forecast_steps']}"
                 f"  {row['policy']:<24} {row['status']:<13}"
-                f" {row['mean_ms'] or '-':>9} ms"
-                f" {row['peak_allocated_mib'] or '-':>8} MiB  {note}"
+                f" {_number(row['mean_ms']):>6} ms"
+                f" {_number(row['peak_allocated_mib']):>6} MiB  {note}"
             )
             if not passed:
                 log = Path(session) / row["run"] / "train.log"

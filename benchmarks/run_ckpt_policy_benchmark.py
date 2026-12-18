@@ -246,10 +246,13 @@ def run_length(measured):
     """
     (epochs, batches per epoch) giving `WARMUP + measured` updates. The
     reference short run (5 warmup + 20 measured = 25 updates) is 5 x 5, exactly
-    as `reference_workload.py --short` prints it; other lengths use one epoch.
+    as `reference_workload.py --short` prints it. Other multiples of 5 use
+    epochs of 5 batches too: the sample data holds only 6 training samples at
+    T=6, so one longer epoch would end early (found 2026-12-18); other lengths
+    use one epoch.
     """
     total = WARMUP + measured
-    return (5, 5) if total == 25 else (1, total)
+    return (total // 5, 5) if total % 5 == 0 else (1, total)
 
 
 def training_args(width, steps, policy, measured, extra_args=""):

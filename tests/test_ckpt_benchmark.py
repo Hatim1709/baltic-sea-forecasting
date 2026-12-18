@@ -280,6 +280,8 @@ REFERENCE = bench.find_reference(None, SCRIPT.parents[1]) or Path("missing")
 def test_run_length_matches_reference_short_run():
     assert bench.run_length(20) == (5, 5)  # 25 updates, as --short
     assert bench.run_length(4) == (1, bench.WARMUP + 4)
+    # epochs of 5 batches: the sample data has only 6 samples at T=6
+    assert bench.run_length(5) == (2, 5)
 
 
 def test_without_flag_removes_flag_and_value():
