@@ -725,6 +725,23 @@ def main(input_args=None):
         "the profiled update sorted by time (default: False)",
     )
     parser.add_argument(
+        "--trace_op_memory",
+        type=str,
+        default=None,
+        help="GPU only: record the allocated memory after every operation of "
+        "one training update (forward and backward) and write op_memory.json "
+        "to this folder; see neural_lam/op_memory.py and "
+        "benchmarks/op_memory_plot.py. Slows that update down "
+        "(default: off)",
+    )
+    parser.add_argument(
+        "--trace_batch",
+        type=int,
+        default=3,
+        help="0-based index of the update traced by --trace_op_memory "
+        "(default: 3)",
+    )
+    parser.add_argument(
         "--compile_layers",
         action="store_true",
         help="torch.compile the computation of every GNN layer (fused "
@@ -1169,6 +1186,12 @@ def main(input_args=None):
                 snapshot=args.profile_snapshot,
                 kernels=args.profile_kernels,
             )
+        )
+    if args.trace_op_memory:
+        from .op_memory import OpMemoryTracer  # pylint: disable=C0415
+
+        callbacks.append(
+            OpMemoryTracer(args.trace_op_memory, batch_idx=args.trace_batch)
         )
     # Log the LR to the training logger, so that a mis-restored schedule after
     # a restart is visible instead of only showing up as a worse loss.
