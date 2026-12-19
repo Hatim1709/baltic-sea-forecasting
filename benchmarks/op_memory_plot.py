@@ -28,6 +28,7 @@ not seen (peak_true_over_sampled_mib shows how much was missed).
 
 # Standard library
 import argparse
+import collections
 import csv
 import json
 import re
@@ -138,6 +139,17 @@ def summarize(label, traces):
     first = traces[0]["sequence"]
     identical = all(t["sequence"] == first for t in traces)
     lengths = [len(t["sequence"]) for t in traces]
+    counts = [collections.Counter(t["sequence"]) for t in traces]
+    same_operations = all(c == counts[0] for c in counts)
+    distinct_orders = len({tuple(t["sequence"]) for t in traces})
+    moved = max(
+        (
+            sum(a != b for a, b in zip(first, t["sequence"]))
+            for t in traces
+            if len(t["sequence"]) == len(first)
+        ),
+        default=0,
+    )
     difference = None if identical else first_difference(traces)
     true_over_sampled = [
         t["meta"]["peak_true_mib"] - t["meta"]["peak_sampled_mib"]
@@ -154,6 +166,9 @@ def summarize(label, traces):
         "backward_start": start,
         "backward_start_equal": len(set(starts)) == 1,
         "identical_ops": identical,
+        "same_operations": same_operations,
+        "distinct_orders": distinct_orders,
+        "positions_moved": moved,
         "operations_min": min(lengths),
         "operations_max": max(lengths),
         "first_difference": difference,
@@ -190,6 +205,9 @@ def table_rows(summaries):
                 "max_dev_mib": f"{s['max_dev_mib']:.1f}",
                 "operations_max": s["operations_max"],
                 "same_operations_in_all_launches": s["identical_ops"],
+                "same_operations_any_order": s["same_operations"],
+                "distinct_orders": s["distinct_orders"],
+                "positions_moved_max": s["positions_moved"],
                 "first_difference_at_op": (
                     ""
                     if s["first_difference"] is None
@@ -233,6 +251,7 @@ def _caption(summaries, width=150):
     ns = sorted({s["n"] for s in summaries})
     n = ns[0] if len(ns) == 1 else f"{ns[0]}-{ns[-1]}"
     same = all(s["identical_ops"] for s in summaries)
+    reordered = not same and all(s["same_operations"] for s in summaries)
     dev = max(s["max_dev_mib"] for s in summaries)
     text = (
         f"Line: median of n={n} launches per policy (fresh processes, "
@@ -240,7 +259,13 @@ def _caption(summaries, width=150):
         + (
             "The operation sequence was identical in every launch; "
             if same
-            else "WARNING: the operation sequence differed between launches; "
+            else (
+                "The same operations ran in every launch, but a few adjacent "
+                "ones ran in a different order in some launches (up to "
+                f"{max(s['positions_moved'] for s in summaries)} positions); "
+                if reordered
+                else "WARNING: the operations differed between launches; "
+            )
         )
         + f"largest difference between launches {dev:.1f} MiB (curves are "
         "cut to the shortest launch). "
@@ -491,6 +516,9 @@ def main(argv=None):
         if d is not None:
             print(
                 f"\n{s['label']}: operation sequences differ "
+                f"({s['distinct_orders']} distinct orders, "
+                f"same operations: {s['same_operations']}, "
+                f"{s['positions_moved']} positions moved) "
                 f"({s['operations_min']} to {s['operations_max']} operations)"
                 f"; first difference at op {d['index']}: "
                 f"{d['reference_folder']} has {d['reference']}, "

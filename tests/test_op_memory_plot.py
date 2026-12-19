@@ -86,7 +86,8 @@ def test_peak_value_phase_and_deviation(results):
 def test_different_operation_sequences_are_reported(tmp_path):
     first = make_trace(10, [0.4, 0.3])
     second = make_trace(10, [0.4, 0.3])
-    second["op_ids"][3] = 1 - second["op_ids"][3]
+    ids = second["op_ids"]
+    ids[3], ids[4] = ids[4], ids[3]  # two adjacent operations swap places
     write(tmp_path, "off_r1", first)
     write(tmp_path, "off_r2", second)
     summary = plot.summarize("off", plot.load_traces(tmp_path)["off"])
@@ -96,6 +97,20 @@ def test_different_operation_sequences_are_reported(tmp_path):
     assert difference["reference_folder"] == "off_r1"
     assert difference["other_folder"] == "off_r2"
     assert difference["reference"] != difference["other"]
+    # a swap of two ops: same operations, different order
+    assert summary["same_operations"] and summary["distinct_orders"] == 2
+    assert summary["positions_moved"] == 2
+    assert "different order" in plot._caption([summary])
+
+
+def test_different_operations_give_a_warning(tmp_path):
+    first = make_trace(10, [0.4, 0.3])
+    second = make_trace(10, [0.4, 0.3])
+    second["op_ids"][3] = 1 - second["op_ids"][3]
+    write(tmp_path, "off_r1", first)
+    write(tmp_path, "off_r2", second)
+    summary = plot.summarize("off", plot.load_traces(tmp_path)["off"])
+    assert not summary["same_operations"]
     assert "WARNING" in plot._caption([summary])
 
 
