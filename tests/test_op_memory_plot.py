@@ -91,7 +91,21 @@ def test_different_operation_sequences_are_reported(tmp_path):
     write(tmp_path, "off_r2", second)
     summary = plot.summarize("off", plot.load_traces(tmp_path)["off"])
     assert not summary["identical_ops"]
+    difference = summary["first_difference"]
+    assert difference["index"] == 3
+    assert difference["reference_folder"] == "off_r1"
+    assert difference["other_folder"] == "off_r2"
+    assert difference["reference"] != difference["other"]
     assert "WARNING" in plot._caption([summary])
+
+
+def test_different_lengths_give_first_difference_at_the_end(tmp_path):
+    write(tmp_path, "off_r1", make_trace(10, [0.4, 0.3]))
+    write(tmp_path, "off_r2", make_trace(10, [0.4, 0.3, 0.2]))
+    summary = plot.summarize("off", plot.load_traces(tmp_path)["off"])
+    assert summary["first_difference"]["index"] == 12
+    assert summary["first_difference"]["reference"] == "(end)"
+    assert (summary["operations_min"], summary["operations_max"]) == (12, 13)
 
 
 def test_partial_unroll_label():

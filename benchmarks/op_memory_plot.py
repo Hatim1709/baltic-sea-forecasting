@@ -91,6 +91,35 @@ def load_traces(root):
     return dict(sorted(groups.items(), key=lambda item: sort_key(item[0])))
 
 
+def first_difference(traces):
+    """
+    Where the operation sequences of the launches first differ.
+
+    Returns None if all are identical, else a dict with the earliest index,
+    the operation names found there (reference = first launch, other = the
+    launch that differs) and the folders involved.
+    """
+    ref = traces[0]["sequence"]
+    best = None
+    for trace in traces[1:]:
+        seq = trace["sequence"]
+        common = min(len(ref), len(seq))
+        index = next((i for i in range(common) if ref[i] != seq[i]), None)
+        if index is None:
+            if len(ref) == len(seq):
+                continue
+            index = common  # one sequence is a prefix of the other
+        if best is None or index < best["index"]:
+            best = {
+                "index": index,
+                "reference": ref[index] if index < len(ref) else "(end)",
+                "other": seq[index] if index < len(seq) else "(end)",
+                "reference_folder": traces[0]["folder"],
+                "other_folder": trace["folder"],
+            }
+    return best
+
+
 def summarize(label, traces):
     """Curves (GiB above baseline) and the numbers of one policy"""
     length = min(len(t["allocated_bytes"]) for t in traces)
@@ -108,6 +137,8 @@ def summarize(label, traces):
     per_launch_peaks = curves.max(1)
     first = traces[0]["sequence"]
     identical = all(t["sequence"] == first for t in traces)
+    lengths = [len(t["sequence"]) for t in traces]
+    difference = None if identical else first_difference(traces)
     true_over_sampled = [
         t["meta"]["peak_true_mib"] - t["meta"]["peak_sampled_mib"]
         for t in traces
@@ -123,6 +154,9 @@ def summarize(label, traces):
         "backward_start": start,
         "backward_start_equal": len(set(starts)) == 1,
         "identical_ops": identical,
+        "operations_min": min(lengths),
+        "operations_max": max(lengths),
+        "first_difference": difference,
         "peak_index": peak_index,
         "peak_gib": float(median[peak_index]),
         "peak_phase": (
@@ -154,7 +188,13 @@ def table_rows(summaries):
                 "peak_at_op": s["peak_index"],
                 "peak_phase": s["peak_phase"],
                 "max_dev_mib": f"{s['max_dev_mib']:.1f}",
+                "operations_max": s["operations_max"],
                 "same_operations_in_all_launches": s["identical_ops"],
+                "first_difference_at_op": (
+                    ""
+                    if s["first_difference"] is None
+                    else s["first_difference"]["index"]
+                ),
                 "peak_true_over_sampled_mib": (
                     ""
                     if s["peak_true_over_sampled_mib"] is None
@@ -202,7 +242,8 @@ def _caption(summaries, width=150):
             if same
             else "WARNING: the operation sequence differed between launches; "
         )
-        + f"largest difference between launches {dev:.1f} MiB. "
+        + f"largest difference between launches {dev:.1f} MiB (curves are "
+        "cut to the shortest launch). "
         "Memory is read after each operation; the tracer slows the run, so "
         "no timing is shown."
     )
@@ -445,6 +486,16 @@ def main(argv=None):
         writer.writeheader()
         writer.writerows(rows)
     print(table_text(rows))
+    for s in summaries:
+        d = s["first_difference"]
+        if d is not None:
+            print(
+                f"\n{s['label']}: operation sequences differ "
+                f"({s['operations_min']} to {s['operations_max']} operations)"
+                f"; first difference at op {d['index']}: "
+                f"{d['reference_folder']} has {d['reference']}, "
+                f"{d['other_folder']} has {d['other']}"
+            )
     plot_panels(summaries, out / "op_memory_panels")
     plot_overlay(summaries, out / "op_memory_overlay")
     print(f"\nWritten to {out}")
