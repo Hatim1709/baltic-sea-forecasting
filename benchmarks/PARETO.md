@@ -177,25 +177,60 @@ Not drawn yet: the roofline panel with the measured ceilings and bounds
   torch dispatch counter and the microbenchmarks (their `--selftest` is for
   the first quick run), and any real GPU launch of the new variants.
 
-## Follow-up studies (2026-12-18): non-deterministic, latent, 0.25 degree
+## Final study (2026-12-19): non-deterministic, all policies, compile, 0.25 degree
 
 The first study ran with deterministic algorithms forced on (about 4x slower
-updates) and without the latent policies. Two further designs live in
-`pareto_design.py`; `piora_pareto.sbatch` selects one with `STUDY`. The first
-study (`STUDY=pareto`, default) and its design hash are unchanged.
+updates) and without the latent policies or working compile variants. Two
+further designs live in `pareto_design.py`; `piora_pareto.sbatch` selects one
+with `STUDY`. The first study (`STUDY=pareto`, default) and its design hash are
+unchanged.
 
-| `STUDY` | data / model | settings | stages | launches |
-|---|---|---|---|---|
-| `nondet` | 1 degree, width 1024 | `--non_deterministic` | `t6_nd`, `t2_nd`, `t1_nd` | 8 |
-| `q025` | 0.25 degree, width 256 | `--scale 0p25 --non_deterministic` | `t1_q`, `t2_q` | 3 |
+**Data choice.** 1 degree at width 1024 is the main study because `off` at T=6
+(about 72 GiB on the A100 80 GB) only fits there; 0.25 degree at width 256 is a
+small add-on that shows which policies make that grid fit at all (memory per
+step is roughly 4x the 1 degree/1024 case, an estimate; `off` is expected to
+run out of memory beyond T=1).
 
-Both add `latent` and `latent+internal` to the policies of the first study
-(`nondet`: also `unroll@k3` and `unroll@k5` at T=6; `q025`: no `selective`).
+| `STUDY` | data / model | settings | stages | variants | launches |
+|---|---|---|---|---|---|
+| `nondet` (final) | 1 degree, width 1024 | `--non_deterministic` | `t6_nd`, `t2_nd`, `t1_nd` | 24 / 17 / 13 | 8 each = 432 |
+| `q025` (add-on) | 0.25 degree, width 256 | `--scale 0p25 --non_deterministic` | `t1_q`, `t2_q` | 11 / 10 | 3 each = 63 |
 
-- `--non_deterministic` is a new `train_model.py` switch; without it nothing
-  changes (the Trainer still gets `deterministic=True`). Results of this mode
-  are not comparable with the deterministic reference runs, and the runner
-  leaves the flag out of the reference check and says so.
+**What `nondet` measures** (each stage is one session, eager and compiled
+variants shuffled together, so every compile/eager ratio is paired):
+
+| | T=6 | T=2 | T=1 |
+|---|---|---|---|
+| all 9 policies: off, unroll, internal, selective, unroll+internal, unroll+selective, latent, latent+internal, latent+selective | yes | yes | yes |
+| partial step checkpointing | unroll@k1..k5, latent@k1,k3,k5 | unroll@k1, latent@k1 | - |
+| `--compile_layers` (only where it works) | off, unroll, unroll@k3, unroll@k5, internal, latent, latent@k5 | off, unroll, unroll@k1, internal, latent, latent@k1 | off, unroll, internal, latent |
+
+Not compiled, because the code refuses them (see `POLICIES.md`): `selective`
+and every nested policy (`unroll+internal`, `unroll+selective`,
+`latent+internal`, `latent+selective`). `unroll@k(T-1)` (`unroll@k5` at T=6) is
+the last-step trick of `LAST_STEP.md`. `q025` has the same kinds of variants
+with fewer members (no `unroll+selective`, `latent+selective`, partial T=6).
+
+**Reporting standards** (same as the first study, unchanged code): the launch
+is the sample unit (fresh process, 5 warmup + 20 measured updates, 8 launches,
+3 at 0.25 degree); 95% bootstrap intervals over launches; variants shuffled
+inside every repeat; out-of-memory and failed launches stay in the tables;
+environment, clocks and commit recorded; design hash fixed before the run.
+Not repeated here: roofline, forward-work and profile stages (they are in the
+first study; the data are 1 degree width 1024 and do not depend on
+determinism). Everything is compared only inside one study and one mode:
+non-deterministic numbers are not comparable with the deterministic first
+study, and compile is only compared with eager from the same session.
+
+**Time.** About 10 to 14 GPU hours for `nondet`, an estimate: launches of
+this mode have not been timed on the A100 (the deterministic pilot took 143 to
+309 s at T=6, and non-deterministic updates are about 2.7x faster, compiling
+adds one to two minutes per compiled launch). The job limit is 6 h, so expect
+two or three submissions of the same command. `q025` launch times are unknown.
+
+- `--non_deterministic` is a `train_model.py` switch; without it nothing
+  changes (the Trainer still gets `deterministic=True`). The runner leaves the
+  flag out of the reference check and says so.
 - `--scale 0p25` (runner option) uses `analysis_ocean.yaml`, graph
   `global_cluster_analysis`, width 256 with grid/mesh 128 and edge 32, 6
   processor layers and latent dimension = width: the model of the team's 0.25
@@ -203,24 +238,29 @@ Both add `latent` and `latent+internal` to the policies of the first study
   not the 1 degree reference. There is no shared reference for it, so the
   reference check is skipped. Data folder: `DATA_0P25`
   (default `/scratch/hatim1709/njord/data_0p25`, needs `configs/`).
+- If `preflight` finds that `torch.compile` is unavailable, the compiled
+  variants are left out and the collector lists them as missing.
 - Not verified from here (no GPU, no 0.25 degree data in this sandbox): that
   the graph name resolves under the data folder, that one step fits one A100,
-  and how long a launch takes. Out-of-memory launches are recorded as results.
-  Run `t1_q` first and read the durations before starting `t2_q`.
+  and how long a launch takes at 0.25 degree. Out-of-memory launches are
+  recorded as results. Checked on CPU: the design, the plan (`DRY_RUN=1`), the
+  variant parsing and the unit tests; no real launch of these variants has run.
+
+**Commands for Hatim** (Piora):
 
 ```bash
 cd ~/njord-dphpc/external/njord && git fetch origin && git switch nils && git pull --ff-only
 module load slurm/slurm/23.02.7
-STUDY=nondet sbatch benchmarks/piora_pareto.sbatch                 # 1 degree, about 3 h
+DRY_RUN=1 STUDY=nondet bash benchmarks/piora_pareto.sbatch | head -30   # plan, no GPU
+STAGES="env preflight" STUDY=nondet sbatch benchmarks/piora_pareto.sbatch   # 2-minute check
+STUDY=nondet sbatch benchmarks/piora_pareto.sbatch      # resubmit until "ALL STAGES DONE"
+# add-on, after the above: look at the durations of t1_q before starting t2_q
 STUDY=q025 STAGES="env preflight t1_q" sbatch benchmarks/piora_pareto.sbatch
-# afterwards, if t1_q looked fine:
-STUDY=q025 STAGES="env t2_q collect" sbatch benchmarks/piora_pareto.sbatch
+STUDY=q025 STAGES="t2_q collect" sbatch benchmarks/piora_pareto.sbatch
 ```
 
-Resubmit the same command until it prints `ALL STAGES DONE`. Results go to
-`ckpt_nondet` and `ckpt_q025` next to `ckpt_pareto`. Plot with
-`pareto_plot.py` as before (`--points ckpt_<study>/collected/pareto_points.csv`).
-The run time of the `nondet` study is an estimate (the first study took about
-12 GPU hours with deterministic mode and 6 T-values; without it updates should
-be several times faster).
-
+Send back `ckpt_nondet_<timestamp>.tar.gz` (and `ckpt_q025_...`). Do not change
+`LAUNCHES` between resubmissions. If the old study is still running on Piora,
+tell Hatim to leave `t6_compile` out of its `STAGES`: compile with the nested
+policies fails there. If `STUDY=nondet` or `q025` was started with the earlier
+18 December design, the job refuses (design differs): use a new `OUT=...`.

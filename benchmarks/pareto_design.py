@@ -93,63 +93,80 @@ STAGES = {
 }
 DEFAULT_STAGES = list(STAGES)
 
-# Follow-up studies (2026-12-18), each with its own stages and settings. The
+# Follow-up studies (2026-12-18/19), each with its own stages and settings. The
 # first study ("pareto", above) is finished and its design is unchanged, so
 # its hash and its resumable session stay valid. The follow-ups differ in:
 #   * non-deterministic training (train_model --non_deterministic; the first
 #     study ran with deterministic algorithms forced on, about 4x slower
-#     updates), and
-#   * the latent-split policies (latent, latent+internal), and for "q025"
+#     updates),
+#   * ALL checkpoint policies including the latent split (latent,
+#     latent+internal, latent+selective), partial step checkpointing
+#     (unroll@kK, latent@kK) and torch.compile of the GNN layers, and for
+#     "q025"
 #   * the 0.25 degree data at the width of the team's 0.25 degree training
 #     jobs (256; width 1024 does not fit one GPU there, to be checked).
-# Run time at 0.25 degree is unknown: run t1_q first and look.
+# Eager and compiled variants of one rollout length run in ONE session, so
+# every compile/eager ratio is paired (same GPU state, shuffled order).
+# --compile_layers is only measured where it works: off, unroll, unroll@k,
+# internal, latent, latent@k (neural_lam.checkpointing.compile_conflict
+# refuses the nested and selective policies, see POLICIES.md).
+EAGER_POLICIES = [
+    "off",
+    "unroll",
+    "internal",
+    "selective",
+    "unroll+internal",
+    "unroll+selective",
+    "latent",
+    "latent+internal",
+    "latent+selective",
+]
+
+
+def compiled(variants):
+    return [f"{variant}+compile" for variant in variants]
+
+
 STAGES_NONDET = {
     "t6_nd": {
         "steps": 6,
         "seed": 20261211,
-        "variants": [
-            "off",
-            "unroll",
-            "unroll@k3",
-            "unroll@k5",
-            "internal",
-            "selective",
-            "unroll+internal",
-            "latent",
-            "latent+internal",
-        ],
-        "purpose": "main frontier again without forced determinism, with the "
-        "latent split",
+        "variants": EAGER_POLICIES
+        + [f"unroll@k{k}" for k in range(1, 6)]
+        + ["latent@k1", "latent@k3", "latent@k5"]
+        + compiled(
+            [
+                "off",
+                "unroll",
+                "unroll@k3",
+                "unroll@k5",
+                "internal",
+                "latent",
+                "latent@k5",
+            ]
+        ),
+        "purpose": "main frontier without forced determinism: all 9 "
+        "policies, partial step checkpointing (unroll@k, latent@k) and "
+        "every variant of it that torch.compile supports",
     },
     "t2_nd": {
         "steps": 2,
         "seed": 20261212,
-        "variants": [
-            "off",
-            "unroll",
-            "unroll@k1",
-            "internal",
-            "unroll+internal",
-            "latent",
-            "latent+internal",
-        ],
-        "purpose": "two-step rollout without forced determinism, with the "
-        "latent split",
+        "variants": EAGER_POLICIES
+        + ["unroll@k1", "latent@k1"]
+        + compiled(
+            ["off", "unroll", "unroll@k1", "internal", "latent", "latent@k1"]
+        ),
+        "purpose": "two-step rollout (the paper's second phase): all "
+        "policies, partial and compiled variants",
     },
     "t1_nd": {
         "steps": 1,
         "seed": 20261213,
-        "variants": [
-            "off",
-            "unroll",
-            "internal",
-            "selective",
-            "unroll+internal",
-            "latent",
-            "latent+internal",
-        ],
-        "purpose": "single step without forced determinism, with the "
-        "latent split",
+        "variants": EAGER_POLICIES
+        + compiled(["off", "unroll", "internal", "latent"]),
+        "purpose": "single step (most of the paper's training): all "
+        "policies and the compiled variants",
     },
 }
 STAGES_Q025 = {
@@ -160,10 +177,12 @@ STAGES_Q025 = {
             "off",
             "unroll",
             "internal",
+            "selective",
             "unroll+internal",
             "latent",
             "latent+internal",
-        ],
+        ]
+        + compiled(["off", "unroll", "internal", "latent"]),
         "purpose": "does one forecast step fit at 0.25 degree, and which "
         "policy makes it fit? (run this stage first)",
     },
@@ -178,7 +197,9 @@ STAGES_Q025 = {
             "unroll+internal",
             "latent",
             "latent+internal",
-        ],
+            "latent@k1",
+        ]
+        + compiled(["unroll", "latent"]),
         "purpose": "two-step rollout at 0.25 degree",
     },
 }
@@ -196,7 +217,7 @@ STUDIES = {
         "width": WIDTH,
         "runner_flags": "--non_deterministic",
         "launches": DEFAULT_LAUNCHES,
-        "timeout": 900,
+        "timeout": 1200,
     },
     "q025": {
         "stages": STAGES_Q025,
@@ -261,7 +282,9 @@ def main(argv=None):
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument("--variants", metavar="STAGE", help="print variants")
     what.add_argument("--steps", metavar="STAGE", help="print rollout length")
-    what.add_argument("--seed", metavar="STAGE", help="print the run-order seed")
+    what.add_argument(
+        "--seed", metavar="STAGE", help="print the run-order seed"
+    )
     what.add_argument("--stages", action="store_true", help="print stage names")
     what.add_argument("--dump", action="store_true", help="print design JSON")
     what.add_argument("--width", action="store_true", help="print the width")

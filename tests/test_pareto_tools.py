@@ -106,6 +106,34 @@ def test_followup_variants_are_valid_for_the_runner():
         assert {"latent", "latent+internal"} <= set(stage["variants"])
 
 
+# What torch.compile refuses (neural_lam.checkpointing.compile_conflict)
+COMPILE_BLOCKED = {
+    "selective",
+    "unroll+internal",
+    "unroll+selective",
+    "latent+internal",
+    "latent+selective",
+}
+
+
+def test_final_study_covers_every_policy_and_all_compile_options():
+    for name, stage in design.stages_of("nondet").items():
+        eager = [v for v in stage["variants"] if not v.endswith("+compile")]
+        assert set(design.EAGER_POLICIES) <= set(eager), name
+        compiled = [v for v in stage["variants"] if v.endswith("+compile")]
+        assert compiled, name
+        for variant in compiled:
+            parsed = runner.parse_variant(variant)
+            assert parsed["base"] not in COMPILE_BLOCKED, variant
+            # every compiled variant has its eager twin in the same session
+            assert variant[: -len("+compile")] in eager, variant
+    t6 = design.stages_of("nondet")["t6_nd"]["variants"]
+    assert {f"unroll@k{k}" for k in range(1, 6)} <= set(t6)
+    for variant in design.stages_of("q025")["t1_q"]["variants"]:
+        if variant.endswith("+compile"):
+            assert runner.parse_variant(variant)["base"] not in COMPILE_BLOCKED
+
+
 def test_stage_names_and_seeds_are_unique_over_all_studies():
     names, seeds = [], []
     for spec in design.STUDIES.values():
@@ -188,8 +216,12 @@ def test_compile_verdict_names_checkpoint_errors(tmp_path):
     session = tmp_path / "s"
     for run, status, log in (
         ("01_off_r1", "completed", "fine"),
-        ("02_unroll-compile_r1", "audit_failed", "torch.utils.checkpoint."
-         "CheckpointError: A different number of tensors was saved"),
+        (
+            "02_unroll-compile_r1",
+            "audit_failed",
+            "torch.utils.checkpoint."
+            "CheckpointError: A different number of tensors was saved",
+        ),
     ):
         (session / run).mkdir(parents=True)
         (session / run / "train.log").write_text(log)
@@ -289,8 +321,10 @@ def test_points_have_intervals_and_memory_spread(points):
     p = by_variant(table)["off"]
     assert p["n_completed"] == 6
     assert p["time_ms_ci_low"] < p["time_ms_mean"] < p["time_ms_ci_high"]
-    assert p["peak_alloc_mib_ci_low"] <= p["peak_alloc_mib_mean"] <= (
-        p["peak_alloc_mib_ci_high"]
+    assert (
+        p["peak_alloc_mib_ci_low"]
+        <= p["peak_alloc_mib_mean"]
+        <= (p["peak_alloc_mib_ci_high"])
     )
     assert p["peak_alloc_mib_min"] <= p["peak_alloc_mib_max"]
     assert p["time_rel_half_width"] < 0.05 and p["precision_ok"]
@@ -302,7 +336,10 @@ def test_variant_fields_are_parsed(points):
     got = by_variant(table)
     assert got["unroll@k3"]["unroll_k"] == 3
     assert got["unroll@k3"]["base_policy"] == "unroll"
-    assert got["off+compile"]["compile"] and got["off+compile"]["base_policy"] == "off"
+    assert (
+        got["off+compile"]["compile"]
+        and got["off+compile"]["base_policy"] == "off"
+    )
 
 
 def test_out_of_memory_variant_is_kept_as_a_result(points):
@@ -330,12 +367,25 @@ def test_pareto_status_uses_intervals(points):
 
 
 def test_overlapping_intervals_are_not_called_dominated():
-    a = {"variant": "a", "time_ms_mean": 100, "time_ms_ci_low": 95,
-         "time_ms_ci_high": 105, "peak_alloc_mib_mean": 10,
-         "peak_alloc_mib_ci_low": 9, "peak_alloc_mib_ci_high": 11}
-    b = dict(a, variant="b", time_ms_mean=102, time_ms_ci_low=97,
-             time_ms_ci_high=107, peak_alloc_mib_mean=20,
-             peak_alloc_mib_ci_low=19, peak_alloc_mib_ci_high=21)
+    a = {
+        "variant": "a",
+        "time_ms_mean": 100,
+        "time_ms_ci_low": 95,
+        "time_ms_ci_high": 105,
+        "peak_alloc_mib_mean": 10,
+        "peak_alloc_mib_ci_low": 9,
+        "peak_alloc_mib_ci_high": 11,
+    }
+    b = dict(
+        a,
+        variant="b",
+        time_ms_mean=102,
+        time_ms_ci_low=97,
+        time_ms_ci_high=107,
+        peak_alloc_mib_mean=20,
+        peak_alloc_mib_ci_low=19,
+        peak_alloc_mib_ci_high=21,
+    )
     assert collect.dominates(a, b, robust=False)
     assert not collect.dominates(a, b, robust=True)  # time intervals overlap
 
@@ -362,13 +412,18 @@ def test_completeness_report_flags_missing_short_and_failed(points):
 def test_bootstrap_is_reproducible_and_needs_two_values():
     assert collect.bootstrap_ci([1.0], max, 1) == (None, None)
     v = [1.0, 2.0, 3.0, 4.0, 5.0]
-    assert collect.bootstrap_ci(v, max, 7, 500) == collect.bootstrap_ci(v, max, 7, 500)
+    assert collect.bootstrap_ci(v, max, 7, 500) == collect.bootstrap_ci(
+        v, max, 7, 500
+    )
     assert collect.point_seed("a", 1) == collect.point_seed("a", 1)
     assert collect.point_seed("a", 1) != collect.point_seed("a", 2)
 
 
 def test_pooling_two_sessions_keeps_session_means(tmp_path):
-    first, second = tmp_path / "a" / "launches.csv", tmp_path / "b" / "launches.csv"
+    first, second = (
+        tmp_path / "a" / "launches.csv",
+        tmp_path / "b" / "launches.csv",
+    )
     for path, ms in ((first, 1000.0), (second, 1010.0)):
         path.parent.mkdir()
         write_launches(path, {"off": (ms, 8000.0, "completed")})
@@ -392,9 +447,15 @@ def test_pilot_data_reproduces_published_numbers():
     assert table["off"]["time_ms_mean"] == pytest.approx(1424, rel=0.01)
     assert table["off"]["peak_alloc_mib_max"] == pytest.approx(29692, abs=2)
     ratios = {r["variant"]: r for r in collect.build_ratios(rows)}
-    assert ratios["internal"]["time_ratio_vs_off"] == pytest.approx(1.79, abs=0.01)
-    assert ratios["selective"]["time_ratio_vs_off"] == pytest.approx(1.76, abs=0.01)
-    assert ratios["internal"]["mem_ratio_vs_off"] == pytest.approx(0.58, abs=0.005)
+    assert ratios["internal"]["time_ratio_vs_off"] == pytest.approx(
+        1.79, abs=0.01
+    )
+    assert ratios["selective"]["time_ratio_vs_off"] == pytest.approx(
+        1.76, abs=0.01
+    )
+    assert ratios["internal"]["mem_ratio_vs_off"] == pytest.approx(
+        0.58, abs=0.005
+    )
 
 
 # ----------------------------------------------------------------- roofline
@@ -402,9 +463,16 @@ def test_pilot_data_reproduces_published_numbers():
 
 def probe_json(path, device, copy, matmul):
     kernels = {
-        "copy_fp32": {"unit": "GB/s", "median_rate": copy, "best_rate": copy * 1.02},
-        "matmul_bf16": {"unit": "TFLOP/s", "median_rate": matmul,
-                        "best_rate": matmul * 1.01},
+        "copy_fp32": {
+            "unit": "GB/s",
+            "median_rate": copy,
+            "best_rate": copy * 1.02,
+        },
+        "matmul_bf16": {
+            "unit": "TFLOP/s",
+            "median_rate": matmul,
+            "best_rate": matmul * 1.01,
+        },
     }
     path.write_text(json.dumps({"device": device, "kernels": kernels}))
 
@@ -428,15 +496,25 @@ def test_roofline_bounds_by_hand(tmp_path):
     ceilings = {
         "kernels": {
             "copy_fp32": {"ceiling_median_of_launch_medians": 1000.0},  # GB/s
-            "matmul_bf16": {"ceiling_median_of_launch_medians": 200.0},  # TFLOP/s
+            "matmul_bf16": {
+                "ceiling_median_of_launch_medians": 200.0
+            },  # TFLOP/s
         }
     }
     # forward: 4e12 FLOP and 2e11 bytes; measured 500 ms
-    total = {"flops": 4e12, "bytes_model": 2e11, "bytes_naive": 3e11,
-             "intensity_flop_per_byte_model": 20.0}
+    total = {
+        "flops": 4e12,
+        "bytes_model": 2e11,
+        "bytes_naive": 3e11,
+        "intensity_flop_per_byte_model": 20.0,
+    }
     data = {
-        "meta": {"policy": "off", "ar_steps_train": 1, "hidden_dim": 1024,
-                 "forward_ms_mean": 500.0},
+        "meta": {
+            "policy": "off",
+            "ar_steps_train": 1,
+            "hidden_dim": 1024,
+            "forward_ms_mean": 500.0,
+        },
         "work": {"forward": {"total": total, "by_category": {}}},
     }
     path = tmp_path / "forward_work.json"
@@ -459,8 +537,12 @@ def test_collect_main_writes_all_tables(tmp_path):
     probe_json(root / "roofline" / "roofline_2.json", "A100", 1510, 251)
     out = tmp_path / "collected"
     assert collect.main(["--root", str(root), "--output_dir", str(out)]) == 0
-    for name in ("pareto_points.csv", "pareto_ratios.csv",
-                 "roofline_ceilings.json", "collect_report.txt"):
+    for name in (
+        "pareto_points.csv",
+        "pareto_ratios.csv",
+        "roofline_ceilings.json",
+        "collect_report.txt",
+    ):
         assert (out / name).exists(), name
     with open(out / "pareto_points.csv", newline="") as handle:
         assert len(list(csv.DictReader(handle))) == len(SPEC)
@@ -483,9 +565,12 @@ def test_collect_twice_over_the_same_folder(tmp_path):
     assert collect.main(args) == 0  # used to raise TypeError
     # Same when the output folder is elsewhere but the files were copied in
     (root / "roofline" / "roofline_bounds.json").write_text("[]")
-    assert collect.main(
-        ["--root", str(root), "--output_dir", str(tmp_path / "other")]
-    ) == 0
+    assert (
+        collect.main(
+            ["--root", str(root), "--output_dir", str(tmp_path / "other")]
+        )
+        == 0
+    )
 
 
 def test_failed_variant_is_not_reported_as_out_of_memory(tmp_path):
@@ -500,7 +585,9 @@ def test_failed_variant_is_not_reported_as_out_of_memory(tmp_path):
     out = tmp_path / "collected"
     assert collect.main(["--root", str(root), "--output_dir", str(out)]) == 0
     lines = (out / "collect_report.txt").read_text().splitlines()
-    crashed = next(l for l in lines if "unroll+compile" in l and "no result" in l)
+    crashed = next(
+        l for l in lines if "unroll+compile" in l and "no result" in l
+    )
     assert "out of memory" not in crashed
     assert any("internal+compile" in l and "out of memory" in l for l in lines)
 
@@ -545,11 +632,17 @@ def test_matmul_flops():
 
 def test_phase_summary_and_report():
     forward, backward = work.fresh_tally(), work.fresh_tally()
-    forward["matmul"].update(calls=2, flops=10**9, bytes_model=2**29,
-                             bytes_naive=2**30, elements_out=5)
+    forward["matmul"].update(
+        calls=2,
+        flops=10**9,
+        bytes_model=2**29,
+        bytes_naive=2**30,
+        elements_out=5,
+    )
     forward["gather"].update(calls=1, bytes_model=2**28, bytes_naive=2**30)
-    backward["matmul"].update(calls=4, flops=2 * 10**9, bytes_model=2**30,
-                              bytes_naive=2**30)
+    backward["matmul"].update(
+        calls=4, flops=2 * 10**9, bytes_model=2**30, bytes_naive=2**30
+    )
     summary = work.summarize_phases({"forward": forward, "backward": backward})
     total = summary["update"]["total"]
     assert total["flops"] == 3 * 10**9
@@ -557,13 +650,23 @@ def test_phase_summary_and_report():
     assert summary["forward"]["total"]["intensity_flop_per_byte_model"] == (
         pytest.approx(10**9 / (2**29 + 2**28))
     )
-    text = work.report_text({
-        "meta": {"policy": "off", "ar_steps_train": 1, "hidden_dim": 1024,
-                 "device": "x", "torch": "y", "forward_ms_mean": 12.5},
-        "work": summary,
-        "unclassified_ops": {"aten.foo.default": 3},
-    })
-    assert "[forward]" in text and "matmul" in text and "aten.foo.default" in text
+    text = work.report_text(
+        {
+            "meta": {
+                "policy": "off",
+                "ar_steps_train": 1,
+                "hidden_dim": 1024,
+                "device": "x",
+                "torch": "y",
+                "forward_ms_mean": 12.5,
+            },
+            "work": summary,
+            "unclassified_ops": {"aten.foo.default": 3},
+        }
+    )
+    assert (
+        "[forward]" in text and "matmul" in text and "aten.foo.default" in text
+    )
 
 
 # ------------------------------------------------- roofline_probe, pure parts
@@ -583,9 +686,14 @@ def test_probe_summary_rates():
     ]
     samples = {"copy": [1e-3, 2e-3], "mm": [0.02, 0.04]}
     out = probe.summarize(cases, samples)
-    assert out["copy"]["rates"] == [2000.0, 1000.0] and out["copy"]["unit"] == "GB/s"
+    assert (
+        out["copy"]["rates"] == [2000.0, 1000.0]
+        and out["copy"]["unit"] == "GB/s"
+    )
     assert out["copy"]["best_rate"] == 2000.0
-    assert out["mm"]["rates"] == [200.0, 100.0] and out["mm"]["unit"] == "TFLOP/s"
+    assert (
+        out["mm"]["rates"] == [200.0, 100.0] and out["mm"]["unit"] == "TFLOP/s"
+    )
     assert "copy" in probe.text_report(
         {"device": "d", "scale": 1, "blocks": 2, "iters": 1, "kernels": out}
     )

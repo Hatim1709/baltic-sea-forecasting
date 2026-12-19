@@ -52,17 +52,22 @@
 #   STAGES="selftest env roofline" sbatch benchmarks/piora_pareto.sbatch
 # Send back the printed tar.gz.
 #
-# FOLLOW-UP STUDIES (2026-12-18). STUDY selects a design in pareto_design.py:
+# FOLLOW-UP STUDIES (2026-12-19). STUDY selects a design in pareto_design.py:
 #   STUDY=pareto   (default) the finished 1 degree study above, unchanged
-#   STUDY=nondet   1 degree, width 1024, WITHOUT forced deterministic
-#                  algorithms, plus the latent policies. Stages t6_nd t2_nd
-#                  t1_nd, 8 launches per variant, results go to ckpt_nondet.
+#   STUDY=nondet   THE FINAL STUDY. 1 degree, width 1024, WITHOUT forced
+#                  deterministic algorithms. Every policy (9), partial step
+#                  checkpointing (unroll@k, latent@k) and every --compile_layers
+#                  variant that works, eager and compiled in the same session.
+#                  Stages t6_nd t2_nd t1_nd (432 launches, 8 per variant, about
+#                  10 to 14 GPU hours = 2 to 3 submissions), results go to
+#                  ckpt_nondet.
 #   STUDY=q025     0.25 degree data (analysis_ocean.yaml, graph
 #                  global_cluster_analysis, width 256, 6 processor layers),
-#                  non-deterministic, latent policies included. Stages t1_q
-#                  t2_q, 3 launches per variant (launch time at 0.25 degree is
-#                  not known yet: run "STAGES=t1_q" first and look at the
-#                  durations), results go to ckpt_q025. Needs DATA_0P25.
+#                  non-deterministic, same kinds of variants, fewer of them.
+#                  Stages t1_q t2_q, 3 launches per variant (launch time at
+#                  0.25 degree is not known yet: run "STAGES=t1_q" first and
+#                  look at the durations), results go to ckpt_q025. Needs
+#                  DATA_0P25.
 # Examples:
 #   STUDY=nondet sbatch benchmarks/piora_pareto.sbatch
 #   STUDY=q025 STAGES="env preflight t1_q" sbatch benchmarks/piora_pareto.sbatch
@@ -210,7 +215,7 @@ stage_env() {
     local dir="$OUT/env/$STAMP"; mkdir -p "$dir"
     {
         echo "date: $(date -u +%FT%TZ)"; echo "host: $(hostname)"
-        echo "slurm job: ${SLURM_JOB_ID:-none}"; echo "user: $USER"
+        echo "slurm job: ${SLURM_JOB_ID:-none}"; echo "user: ${USER:-unknown}"
         echo "python: $(python --version 2>&1) ($(command -v python))"
     } > "$dir/basic.txt"
     nvidia-smi > "$dir/nvidia-smi.txt" 2>&1
@@ -291,6 +296,11 @@ stage_bench() {
     fi
     steps=$(python "$DESIGN" --study "$STUDY" --steps "$name") || return 1
     variants=$(python "$DESIGN" --study "$STUDY" --variants "$name") || return 1
+    if [ -f "$OUT/compile_unavailable" ]; then
+        # follow-up studies mix eager and compiled variants in one stage
+        variants=$(printf '%s\n' $variants | grep -v '+compile$' | tr '\n' ' ')
+        echo "torch.compile unavailable here: compiled variants left out"
+    fi
     seed=$(python "$DESIGN" --study "$STUDY" --seed "$name") || return 1
     [ "$DRY_RUN" = 1 ] && dry="--dry_run"
     [ "$RETRY_FAILED" = 1 ] && retry="--retry_failed"
