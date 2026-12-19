@@ -32,8 +32,9 @@ STATUS=0
 verdict() {
     echo
     echo "=================== VERDICT $1"
+    # newest session folder only (older runs of this job stay on disk)
     python $REPO/benchmarks/compile_ckpt_verdict.py --json $OUT/$1/compile_support.json \
-        $OUT/$1/ckpt_policy_* | tee $OUT/$1/verdict.txt
+        $(ls -dt $OUT/$1/ckpt_policy_* | head -1) | tee $OUT/$1/verdict.txt
     [ "${PIPESTATUS[0]}" = 0 ] || STATUS=1
 }
 

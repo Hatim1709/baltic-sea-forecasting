@@ -28,11 +28,13 @@ on top of the pinned commit `288164d`.
       `piora_pareto.sbatch`, `PARETO.md`): deterministic mode off, latent
       policies on the A100, and 0.25 degree. Scripts ready 2026-12-18, not run.
       `tests/test_latent_split.py` still needs a machine with torch.
-- [ ] `--compile_layers` with checkpointing: works for `unroll`, `internal`,
-      `latent` alone, fails for nested policies (`unroll+internal`: measured;
-      others refused until measured). Rerun `compile_ckpt_check.sbatch` (second
-      version: all policies eager and compiled, T=6 fixed) and explain the
-      large compile speed-up in deterministic mode before using compile numbers.
+- [ ] `--compile_layers` with checkpointing: works for `off`, `unroll`,
+      `internal`, `latent`; broken for nested (`CheckpointError`) and selective
+      policies (compiler backend error, traceback not read yet); refused at
+      start-up. Candidate repair, untested: compile the function that calls
+      `checkpoint` instead of checkpointing a compiled function, as PyTorch
+      supports it; the event counters of the audit would need care. Also:
+      compile numbers only against eager in the same determinism mode.
 - [ ] Roofline: the measured backward (143 ms) is below the computed bound
       (337 ms), and backward is 4x faster than forward; check with a GPU
       operation profile (`KERNELS_ONLY=1`) and deterministic mode off.

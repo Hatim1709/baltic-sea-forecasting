@@ -59,9 +59,13 @@ DIAGNOSES = (
     ),
     (
         "BackendCompilerFailed",
-        "The compiler backend (Inductor/Triton) failed.",
-        "Check that gcc/g++ are found (CC=/usr/bin/gcc CXX=/usr/bin/g++), "
-        "that triton is installed, and the first traceback lines of train.log.",
+        "The compiler backend (Inductor/Triton) failed on this policy. If "
+        "other +compile launches of the same job passed, gcc and triton "
+        "are fine and the policy is the cause (seen for the selective "
+        "policies on torch 2.8).",
+        "Use this policy without --compile_layers (train_model refuses the "
+        "selective ones at once). To repair it: send the LOG line above and "
+        "the traceback (grep -a -B3 -A25 BackendCompilerFailed train.log).",
     ),
     (
         "Unsupported",
@@ -76,6 +80,16 @@ DIAGNOSES = (
         "Send the last 40 lines of train.log.",
     ),
 )
+
+
+def last_error_line(text):
+    """The last 'SomeError: message' line of a log, shortened, or ''"""
+    found = ""
+    for line in text.splitlines():
+        head = line.strip().split(":", 1)[0]
+        if head.endswith(("Error", "Exception", "Failed")) and ":" in line:
+            found = line.strip()
+    return found[:200]
 
 
 def diagnose(text, row):
@@ -162,6 +176,9 @@ def report(sessions):
                 log = Path(session) / row["run"] / "train.log"
                 text = log.read_text(errors="replace") if log.exists() else ""
                 reason, fix = diagnose(text, row)
+                logged = last_error_line(text)
+                if logged:
+                    lines.append(f"        LOG:    {logged}")
                 lines.append(f"        REASON: {reason}")
                 lines.append(f"        FIX:    {fix}")
             if row["policy"].endswith("+compile"):

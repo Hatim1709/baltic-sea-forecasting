@@ -665,12 +665,16 @@ def test_nested_selective_keeps_matmul_outputs_of_every_step():
     assert growth["unroll+selective"] > 10 * max(growth["unroll"], 0.01)
 
 
-def test_compile_is_refused_for_nested_policies_only(monkeypatch):
+def test_compile_is_refused_for_nested_and_selective_policies_only(
+    monkeypatch,
+):
     monkeypatch.delenv(checkpointing.COMPILE_NESTED_OVERRIDE, raising=False)
+    # measured broken with compile (student cluster, 2026-12-18)
     nested = {
         "unroll+internal",
-        "unroll+selective",
         "latent+internal",
+        "selective",
+        "unroll+selective",
         "latent+selective",
     }
     for policy in checkpointing.CKPT_POLICIES:

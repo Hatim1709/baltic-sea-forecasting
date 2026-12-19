@@ -138,21 +138,18 @@ cheap; worth an 8-launch A100 run for the report, not worth more tuning.
 
 ## `--compile_layers` (a switch, not a policy)
 
-`torch.compile` of the GNN layers. Without checkpointing (`off+compile`, T=6,
-A100): 0.934x time, 0.90x memory. **With checkpointing it works for one level
-at a time and fails for nested policies.** Student cluster, 18 December
-(`results/student_cluster_2026-12-18_compile/`, torch 2.8, width 512): `unroll`,
-`internal` and `latent` with compile completed and passed the audit;
-`unroll+internal+compile` stops with `CheckpointError` (the recompute saves
-other tensors than the original forward), as it did on the A100 with torch 2.6
-(750 against 585 tensors). Determinism, T and torch version do not change it.
-`train_model` now refuses the nested policies with `--compile_layers` at
-start-up and names the fix (`checkpointing.compile_conflict`); the other
-nested ones (`unroll+selective`, `latent+internal`, `latent+selective`) are
-refused as well until measured. The compile speed-up on the student cluster
-(0.30x for `off+compile` in deterministic mode) is not understood yet; see
-that folder's README. Earlier measurements at width 512 (-8..9% time, -8..12%
-memory) are in `PROFILING.md`.
+`torch.compile` of the GNN layers. Student cluster, 18 December
+(`results/student_cluster_2026-12-18_compile/`, torch 2.8, width 512): it works
+with `off`, `unroll`, `internal` and `latent`, and gives 18 to 24% less peak
+memory (`unroll` 7,675 to 6,012 MiB at T=2). It fails for nested policies
+(`unroll+internal`, `latent+internal`: `CheckpointError`, also on the A100 with
+torch 2.6) and for every selective policy (compiler backend error). `train_model`
+refuses those at start-up with the reason and the fix
+(`checkpointing.compile_conflict`). Time: compile only looks 4.5x faster in
+deterministic mode, where eager is 2.7x slower than without determinism and the
+compiled run is not; without determinism `unroll` is 0.63x (809 to 509 ms).
+Compare eager and compiled only in the same mode. On the A100, `off+compile`
+(T=6, deterministic, torch 2.6) was 0.934x time, 0.90x memory.
 
 ## Which one to use
 
