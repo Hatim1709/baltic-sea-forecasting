@@ -134,7 +134,11 @@ def test_replay_rejects_a_different_exchange():
         cache.take([2, 4], torch.float64, torch.device("cpu"))
     cache.position = 0
     cache.take([2, 3], torch.float64, torch.device("cpu"))
+    assert cache.halos == [None]  # released once replayed
     with pytest.raises(RuntimeError, match="more halo exchanges"):
+        cache.take([2, 3], torch.float64, torch.device("cpu"))
+    cache.position = 0
+    with pytest.raises(RuntimeError, match="already replayed"):
         cache.take([2, 3], torch.float64, torch.device("cpu"))
 
 

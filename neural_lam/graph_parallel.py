@@ -218,6 +218,10 @@ class _HaloCache:
                 f"the forward pass recorded ({len(self.halos)})"
             )
         halo = self.halos[self.position]
+        if halo is None:
+            raise RuntimeError(
+                f"Halo cache: exchange {self.position} was already replayed"
+            )
         if (
             list(halo.shape) != list(shape)
             or halo.dtype != dtype
@@ -228,6 +232,9 @@ class _HaloCache:
                 f"expects {tuple(shape)} {dtype} on {device}, the forward pass "
                 f"recorded {tuple(halo.shape)} {halo.dtype} on {halo.device}"
             )
+        # The caller concatenates a copy; drop the cache's reference so the
+        # recomputation does not hold the step's halos at its memory peak.
+        self.halos[self.position] = None
         self.position += 1
         return halo
 
@@ -249,8 +256,8 @@ def record_and_replay_halos(step):
     again as without the cache.
 
     Memory: the received halo rows of one step, from its forward pass until
-    its recomputation; at most what the step receives, a small part of its
-    activations.
+    its recomputation replays them one by one; at most what the step
+    receives, a small part of its activations.
     """
     cache = _HaloCache()
 
