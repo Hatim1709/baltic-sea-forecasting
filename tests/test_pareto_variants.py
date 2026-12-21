@@ -395,3 +395,46 @@ def test_training_args_carry_latent_policy():
     args = bench.training_args(1024, 6, "latent@k2", 20)
     assert args[args.index("--ckpt_policy") + 1] == "latent"
     assert args[args.index("--ckpt_unroll_steps") + 1] == "2"
+
+
+# ------------------------------------------------------ disk space (12-21)
+
+
+def test_launches_write_no_checkpoint_files():
+    # Every launch used to leave about 1.7 GB of weights and optimizer state
+    # in saved_models/ and filled the disk of the cluster.
+    for policy in ("off", "unroll@k2+compile", "latent+internal"):
+        assert "--no_checkpoints" in bench.training_args(1024, 6, policy, 20)
+
+
+def test_disk_guard(tmp_path):
+    assert bench.disk_problem([tmp_path], 0) is None
+    message = bench.disk_problem([tmp_path], 10**9)
+    assert "GiB free" in message and "resubmit" in message
+
+
+def test_only_what_the_plots_need_is_kept(tmp_path):
+    args, work, session = session_args(tmp_path, launches=1)
+    (work / "mode.txt").write_text("NO_COMPILE_LINE")
+    bench.main(args)
+    status = {r["run"]: r["status"] for r in read(session / "launches.csv")}
+    assert set(status.values()) == {"completed", "audit_failed"}
+    for run, state in status.items():
+        folder = session / run
+        assert not (folder / "scratch").exists()
+        assert list(folder.glob("step-measurements-*.csv"))
+        assert (folder / "command.txt").exists()
+        if state == "completed":  # checks passed: the log is deleted
+            assert not (folder / "train.log").exists()
+            assert (folder / "log_removed.txt").exists()
+        else:  # a failed check keeps the log for review
+            assert (folder / "train.log").exists()
+
+
+def test_keep_logs_keeps_every_log(tmp_path):
+    args, _, session = session_args(tmp_path, "--keep_logs", launches=1)
+    assert bench.main(args) == 0
+    assert all(
+        (session / r["run"] / "train.log").exists()
+        for r in read(session / "launches.csv")
+    )

@@ -25,7 +25,7 @@ git -C $REPO log --oneline -1
 OUT=$DATA/compile_check
 QUICK=${QUICK:-0}   # QUICK=1: only the first session, about 10 minutes
 cd $DATA
-RUN="python $REPO/benchmarks/run_ckpt_policy_benchmark.py --workdir $DATA --source $REPO --width 512 --launches 1 --measured 5 --skip_reference_check"
+RUN="python $REPO/benchmarks/run_ckpt_policy_benchmark.py --workdir $DATA --source $REPO --width 512 --launches 1 --measured 5 --skip_reference_check --keep_logs"
 STATUS=0
 
 # verdict SESSION_FOLDER: the answer for one session, printed at once

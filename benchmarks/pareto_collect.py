@@ -436,11 +436,11 @@ def write_csv(path, rows, fields=None):
         writer.writerows(rows)
 
 
-def completeness_report(points, launches):
+def completeness_report(points, launches, study="pareto"):
     """Lines describing what is missing, failed or imprecise"""
     lines = []
     seen = {(p["steps"], p["variant"]): p for p in points}
-    for (steps, variant), count in planned_by_point(launches).items():
+    for (steps, variant), count in planned_by_point(launches, study).items():
         point = seen.get((steps, variant))
         if point is None:
             lines.append(f"MISSING  T={steps} {variant}: no launches found")
@@ -537,7 +537,9 @@ def main(argv=None):
         bounds = roofline_bounds(ceilings, work)
         (out / "roofline_bounds.json").write_text(json.dumps(bounds, indent=1))
         report.append(f"roofline bounds for {len(bounds)} phase(s)")
-    report += completeness_report(points, args.design_launches)
+    report += completeness_report(
+        points, args.design_launches, args.study
+    )
     report.append("")
     report.append(
         f"{'T':>2} {'variant':<26}{'n':>3}{'time ms [95% CI]':>34}"

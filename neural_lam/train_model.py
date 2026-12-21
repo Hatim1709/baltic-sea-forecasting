@@ -713,6 +713,15 @@ def main(input_args=None):
         help="0-based index of the update to profile (default: 3)",
     )
     parser.add_argument(
+        "--no_checkpoints",
+        action="store_true",
+        help="Do not write any checkpoint file (no saved_models/ folder). "
+        "For benchmarks, where every launch would otherwise leave a "
+        "checkpoint of weights and optimizer state (about 1.7 GB at width "
+        "1024). Training itself is unchanged. Default: checkpoints are "
+        "written.",
+    )
+    parser.add_argument(
         "--profile_snapshot",
         action="store_true",
         help="With --profile_dir: also write a GPU allocator snapshot "
@@ -1177,6 +1186,12 @@ def main(input_args=None):
         save_on_train_epoch_end=True,
     )
     callbacks.append(last_ckpt_callback)
+    if args.no_checkpoints:
+        callbacks = [
+            cb
+            for cb in callbacks
+            if not isinstance(cb, pl.callbacks.ModelCheckpoint)
+        ]
     callbacks.append(StepMeasurements(warmup=5))
     if args.profile_dir:
         callbacks.append(
@@ -1211,6 +1226,7 @@ def main(input_args=None):
         return pl.Trainer(
             max_epochs=max_epochs,
             deterministic=not args.non_deterministic,
+            enable_checkpointing=not args.no_checkpoints,
             strategy=strategy,
             accelerator=device_name,
             num_nodes=args.num_nodes,

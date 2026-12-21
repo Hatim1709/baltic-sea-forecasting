@@ -246,21 +246,109 @@ two or three submissions of the same command. `q025` launch times are unknown.
   recorded as results. Checked on CPU: the design, the plan (`DRY_RUN=1`), the
   variant parsing and the unit tests; no real launch of these variants has run.
 
-**Commands for Hatim** (Piora):
+**Instructions for Hatim** (Piora). The follow-up studies start with a
+**smoke test** so that a broken variant is found in about two hours, not after
+ten: `env` (hardware, disk), `preflight` (code, GPU, data, `torch.compile`,
+free disk, `--no_checkpoints` known), then `smoke` (every variant of the study
+once with 5 measured updates, then `pareto_collect` and `pareto_plot` on that
+data). The expensive stages only start if all of that passes.
+
+1. Free the disk first (see "Disk space" below). Needed: at least 30 GiB free
+   on `/scratch/hatim1709`; the study itself writes less than 1 GB.
+2. Get the code and look at the plan (no GPU needed):
+   ```bash
+   cd ~/njord-dphpc/external/njord && git fetch origin && git switch nils && git pull --ff-only
+   git log --oneline -1          # must show the commit named in the message
+   module load slurm/slurm/23.02.7
+   DRY_RUN=1 STUDY=nondet bash benchmarks/piora_pareto.sbatch | head -40
+   ```
+3. Preflight and smoke test, one job, the default stage list does this and
+   then goes on to the real stages when it passes:
+   ```bash
+   STUDY=nondet sbatch benchmarks/piora_pareto.sbatch
+   ```
+   To stop after the smoke test and look first (recommended the first time):
+   `STUDY=nondet STAGES="env preflight smoke" sbatch benchmarks/piora_pareto.sbatch`.
+   Read the end of the job output: `SMOKE TEST PASSED` and the line
+   `Estimated GPU time of the full nondet study`. If it says `FAILED`, send
+   `ckpt_nondet*/smoke_verdict.txt` and the folder `smoke/` back; nothing
+   expensive has run. Out-of-memory variants are listed as `OOM` (results,
+   not errors; at 1 degree width 1024 `off` at T=6 should fit).
+4. Real measurement: submit the same command again until the output ends with
+   `ALL STAGES DONE` (6 h limit per job, about 10 to 14 h in total, resumable;
+   do not change `LAUNCHES`). The smoke test is not repeated once it passed.
+5. Add-on at 0.25 degree, after the main study:
+   ```bash
+   STUDY=q025 STAGES="env preflight smoke" sbatch benchmarks/piora_pareto.sbatch
+   STUDY=q025 sbatch benchmarks/piora_pareto.sbatch   # then t1_q, t2_q, collect
+   ```
+6. Send back `ckpt_nondet_<timestamp>.tar.gz` and `ckpt_q025_<timestamp>.tar.gz`
+   (small, see "what is stored").
+
+If the old study is still running on Piora, tell Hatim to leave `t6_compile`
+out of its `STAGES`. If `STUDY=nondet` or `q025` was started with an earlier
+design (18 December), the job refuses (design differs): use a new `OUT=...`.
+
+**What the smoke test checks** (`stage_smoke` in `piora_pareto.sbatch`,
+verdict by `smoke_verdict.py`): (1) no `*.ckpt` file appeared in
+`saved_models/`; (2) every variant of every stage of the design ran, completed,
+passed the audit of the event counters (so the checkpointing policy really did
+what its name says, and compiled layers really were compiled) and has a loss
+within 1e-2 of `off` (warning) or 1e-1 (failure); (3) `pareto_collect.py` and
+`pareto_plot.py` run on the smoke data, so the final tables and plot cannot
+fail at the end. It also estimates the GPU time of the full study from the
+measured launch times. A bug found while preparing this: `pareto_collect`
+compared a follow-up study against the design of the first one, so its
+"MISSING/SHORT" report was wrong; it now uses the chosen `--study`.
+
+## Disk space and what is stored (2026-12-21)
+
+**What went wrong.** Each launch runs `train_model`, which by default writes
+`saved_models/<run name>/last.ckpt` (weights plus the two AdamW buffers, about
+1.7 GB at width 1024: 144 M parameters, 576 MB in fp32, an estimate) under the
+work folder (`WORKDIR`). The benchmark runner neither switched it off nor
+deleted it, so 432 launches would have written about 700 GB, and the disk of
+Piora ran out after about 100 GB. The mistake is ours: the design counted time
+and GPU memory, not disk.
+
+**What a launch keeps now.** Only what the Pareto plots, the audit and the
+metadata need:
+
+| Kept | Why |
+|---|---|
+| `launches.csv`, `summary.*`, `manifest.json`, `pareto_design.json` | one row per launch (time, peak memory, counters, audit result), the plan and its hash |
+| per launch `step-measurements-*.csv` | the 25 measured updates (time, allocated/reserved memory, event counters) |
+| per launch `command.txt` | exact command, i.e. the settings |
+| `env/`, `run_info.txt`, `preflight.txt` | hardware, software, clocks, commit |
+| `train.log` of launches that failed, ran out of memory, timed out or failed the audit | to see why; also a launch folder `*.attempt-N` |
+
+Deleted: no checkpoint is written at all (`train_model --no_checkpoints`,
+always passed by the runner, default of `train_model` unchanged); the logger's
+offline run folder goes to `<launch>/scratch` (via `WANDB_DIR`) and is removed
+when the process ends; `train.log` of a launch that passed its audit is deleted
+and `log_removed.txt` says so (`--keep_logs` keeps them; the compile check
+uses it). The runner also stops cleanly, with exit code 3 and a `DISK:` line,
+when the disk of `WORKDIR` or of the session folder has less than
+`--min_free_gib` (default 30) GiB free; finished launches are kept and the same
+command resumes. The `env` stage records `df`; the job summary prints the size
+of the results folder and the free space.
+
+**Clean-up of the leftovers on Piora** (check before deleting: the folder may
+also hold the team's own training runs):
 
 ```bash
-cd ~/njord-dphpc/external/njord && git fetch origin && git switch nils && git pull --ff-only
-module load slurm/slurm/23.02.7
-DRY_RUN=1 STUDY=nondet bash benchmarks/piora_pareto.sbatch | head -30   # plan, no GPU
-STAGES="env preflight" STUDY=nondet sbatch benchmarks/piora_pareto.sbatch   # 2-minute check
-STUDY=nondet sbatch benchmarks/piora_pareto.sbatch      # resubmit until "ALL STAGES DONE"
-# add-on, after the above: look at the durations of t1_q before starting t2_q
-STUDY=q025 STAGES="env preflight t1_q" sbatch benchmarks/piora_pareto.sbatch
-STUDY=q025 STAGES="t2_q collect" sbatch benchmarks/piora_pareto.sbatch
+cd /scratch/hatim1709/njord
+du -sh saved_models wandb 2>/dev/null
+# benchmark runs: train-graph_efm-3x1024-<month_day_hour>-<id> (1 degree),
+# train-graph_efm-6x256-... (0.25 degree); list first, newest first
+ls -ldt --time-style=long-iso saved_models/train-graph_efm-3x1024-* | head -20
+# only those created since the study started (set the date), after reading the list
+find saved_models -maxdepth 1 -name 'train-graph_efm-3x1024-*' -newermt 'YYYY-MM-DD' -print
+# if the list is only benchmark runs, repeat with: -exec rm -rf {} +
 ```
 
-Send back `ckpt_nondet_<timestamp>.tar.gz` (and `ckpt_q025_...`). Do not change
-`LAUNCHES` between resubmissions. If the old study is still running on Piora,
-tell Hatim to leave `t6_compile` out of its `STAGES`: compile with the nested
-policies fails there. If `STUDY=nondet` or `q025` was started with the earlier
-18 December design, the job refuses (design differs): use a new `OUT=...`.
+Launches that finished before the fix are still valid (the file did not affect
+the measurement); resubmit the same command and finished launches are not
+repeated. The compile caches (`/tmp/torchinductor_$USER`, `~/.triton`) can also
+be large: check them with `du -sh` if space stays short. Not verified from here:
+no real launch with `--no_checkpoints` has run (no torch in the sandbox).

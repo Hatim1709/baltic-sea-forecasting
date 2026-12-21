@@ -51,6 +51,7 @@ import json
 import os
 import random
 import shlex
+import shutil
 import signal
 import statistics
 import subprocess
@@ -124,6 +125,8 @@ def variant_type(label):
 def safe_name(label):
     """Variant label as a file-name fragment"""
     return "".join(c if c.isalnum() else "-" for c in label)
+
+
 BOOTSTRAP_DRAWS = 10_000
 SUMMARY_FIELDS = (
     "policy",
@@ -270,6 +273,9 @@ def training_args(width, steps, policy, measured, extra_args=""):
     args += ["--ar_steps_train", str(steps)]
     args += ["--epochs", str(epochs)]
     args += ["--limit_train_batches", str(batches)]
+    # No checkpoint files: every launch would leave about 1.7 GB (width 1024)
+    # of weights and optimizer state in saved_models/ and fill the disk.
+    args += ["--no_checkpoints"]
     variant = parse_variant(policy)
     args += ["--ckpt_policy", variant["base"]]
     if variant["k"] is not None:
@@ -347,6 +353,7 @@ def check_reference(module, args, policy):
         "--ckpt_unroll_steps",
         "--compile_layers",
         "--non_deterministic",
+        "--no_checkpoints",  # only keeps the disk free, no effect on timing
     ):
         candidate = without_flag(candidate, flag)
     try:
@@ -711,6 +718,25 @@ def ran_out_of_memory(log_path):
     return "out of memory" in tail or "outofmemoryerror" in tail
 
 
+def free_gib(path):
+    """Free disk space (GiB) of the file system that holds `path`"""
+    return shutil.disk_usage(path).free / 2**30
+
+
+def disk_problem(paths, minimum_gib):
+    """Message if any of the folders has less than `minimum_gib` GiB free"""
+    for path in paths:
+        free = free_gib(path)
+        if free < minimum_gib:
+            return (
+                f"only {free:.1f} GiB free on the disk of {path} (minimum "
+                f"{minimum_gib:g}); stopping before the next launch so that "
+                "the disk does not fill up. Free space and resubmit the same "
+                "command, finished launches are kept."
+            )
+    return None
+
+
 def stop(process):
     """Stop a child and everything it started"""
     if process.poll() is None:
@@ -741,6 +767,11 @@ def run_launch(item, args, session):
         + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
     )
     env.setdefault("WANDB_MODE", "offline")
+    # The logger's offline run folder goes into a scratch folder of this
+    # launch that is deleted afterwards, not into the work folder.
+    scratch = run_dir / "scratch"
+    scratch.mkdir()
+    env["WANDB_DIR"] = str(scratch)
 
     workdir = Path(args.workdir)
     before = set(workdir.glob("step-measurements-*.csv"))
@@ -773,6 +804,7 @@ def run_launch(item, args, session):
             stop(process)
             raise
     record["process_seconds"] = round(time.time() - started, 1)
+    shutil.rmtree(scratch, ignore_errors=True)
 
     new_csvs = sorted(set(workdir.glob("step-measurements-*.csv")) - before)
     for path in new_csvs:  # keep each launch's CSV with its log
@@ -819,6 +851,16 @@ def run_launch(item, args, session):
         n, _ = infer_layer_executions(item["policy"], counts, args.steps)
         record["layer_executions_plain_forward"] = n
     record["_losses"] = [r["loss"] for r in rows]
+    if record["status"] == "completed" and not args.keep_logs:
+        # What the plots need is in launches.csv and the measurement CSV; the
+        # log was only needed for the checks above, which have passed.
+        size = log_path.stat().st_size
+        log_path.unlink()
+        (run_dir / "log_removed.txt").write_text(
+            f"train.log ({size} bytes) deleted after the launch passed its "
+            "audit; use --keep_logs to keep it.\n",
+            encoding="utf-8",
+        )
     return record
 
 
@@ -894,7 +936,6 @@ def write_results(session, records, args, policies, planned_per_policy):
     )
     (session / "summary.md").write_text(markdown_table(rows), encoding="utf-8")
     return rows, problems
-
 
 
 # ------------------------------------------------------------------ resuming
@@ -1005,15 +1046,14 @@ def resume_session(session, plan, args, reference_path):
     launches = session / "launches.csv"
     for row in read_csv(launches) if launches.exists() else []:
         record = typed_record(row)
-        final = record["status"] in FINAL_STATUSES or (
-            not args.retry_failed
-        )
+        final = record["status"] in FINAL_STATUSES or (not args.retry_failed)
         if not final:
             continue
         if record["status"] == "completed":
             record["_losses"] = launch_losses(session / record["run"])
         finished[record["run"]] = record
     return finished
+
 
 # -------------------------------------------------------------------- main
 
@@ -1116,6 +1156,20 @@ def parse_args(argv=None):
         default=900,
         help="seconds per launch, including start-up",
     )
+    parser.add_argument(
+        "--keep_logs",
+        action="store_true",
+        help="keep train.log of launches that passed their checks (default: "
+        "delete it; logs of failed, out-of-memory and audit-failed launches "
+        "are always kept)",
+    )
+    parser.add_argument(
+        "--min_free_gib",
+        type=float,
+        default=30.0,
+        help="stop before a launch if the disk of --workdir or the session "
+        "folder has less free space than this (0 switches the check off)",
+    )
     parser.add_argument("--train_module", default="neural_lam.train_model")
     parser.add_argument(
         "--extra_args",
@@ -1178,7 +1232,9 @@ def main(argv=None):
     if args.scale != "1deg" and not args.skip_reference_check:
         print(
             "Note: the shared reference workload is the 1 degree one; the "
-            "reference check is skipped for --scale", args.scale, "\n"
+            "reference check is skipped for --scale",
+            args.scale,
+            "\n",
         )
         args.skip_reference_check = True
     if not args.workdir and not args.dry_run:
@@ -1267,9 +1323,7 @@ def main(argv=None):
                         "same_workload": same_workload,
                         "report": reference_report,
                     },
-                    "provenance": provenance(
-                        Path(args.source), reference_path
-                    ),
+                    "provenance": provenance(Path(args.source), reference_path),
                 },
                 indent=2,
                 default=str,
@@ -1288,6 +1342,11 @@ def main(argv=None):
         if item["run"] in finished:
             records.append(finished[item["run"]])
             continue
+        problem = disk_problem([args.workdir, session], args.min_free_gib)
+        if problem:
+            print("DISK: " + problem, flush=True)
+            write_results(session, records, args, args.policies, args.launches)
+            return 3
         print(f"[{index}/{len(plan)}] {item['run']} ...", flush=True)
         set_aside_old_attempts(session, item["run"])
         record = run_launch(item, args, session)

@@ -42,6 +42,9 @@
 #   sbatch benchmarks/piora_pareto.sbatch
 # Useful variables (set them in the shell that runs sbatch):
 #   STAGES="selftest env preflight roofline work"   a subset (quick first run)
+#   (follow-up studies nondet/q025 also have a `smoke` stage: every variant
+#   once, short, then collect + plot on that data; the real stages only start
+#   if it passes, see "FOLLOW-UP STUDIES" below)
 #   LAUNCHES=8   launches per variant. Do NOT change it between resubmissions
 #                of the same study (the runner refuses a changed plan).
 #   FORCE=1      redo stages that are marked done
@@ -68,6 +71,13 @@
 #                  0.25 degree is not known yet: run "STAGES=t1_q" first and
 #                  look at the durations), results go to ckpt_q025. Needs
 #                  DATA_0P25.
+# The default stage list of a follow-up study is
+#   env preflight smoke <benchmark stages> collect
+# `smoke` (about 1.5 to 2 h for nondet) runs each variant once with 5 measured
+# updates and checks: no checkpoint files, every variant passes its audit
+# (benchmarks/smoke_verdict.py prints PASS/WARN/OOM/FAIL per variant and an
+# estimate of the full run time), and pareto_collect.py + pareto_plot.py work
+# on the result. If it fails the job stops before the expensive stages.
 # Examples:
 #   STUDY=nondet sbatch benchmarks/piora_pareto.sbatch
 #   STUDY=q025 STAGES="env preflight t1_q" sbatch benchmarks/piora_pareto.sbatch
@@ -114,7 +124,7 @@ python "$DESIGN" --study "$STUDY" --stages > /dev/null 2>&1 \
 if [ "$STUDY" = pareto ]; then
     DEFAULT_STAGES="selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect"
 else
-    DEFAULT_STAGES="env preflight $(python "$DESIGN" --study "$STUDY" --stages) collect"
+    DEFAULT_STAGES="env preflight smoke $(python "$DESIGN" --study "$STUDY" --stages) collect"
 fi
 STAGES=${STAGES:-$DEFAULT_STAGES}
 LAUNCHES=${LAUNCHES:-$(python "$DESIGN" --study "$STUDY" --default_launches)}
@@ -167,6 +177,7 @@ finish() {
     done
     [ -f "$OUT/collected/collect_report.txt" ] && { echo; cat "$OUT/collected/collect_report.txt"; }
     if [ -n "$FAILED" ]; then echo; echo "STAGES THAT FAILED:$FAILED"; fi
+    echo; echo "disk: results folder $(du -sh "$OUT" 2>/dev/null | cut -f1); free on $WORKDIR: $(df -h --output=avail "$WORKDIR" 2>/dev/null | tail -1)"
     remaining=""
     for s in $STAGES; do
         [ "$s" = env ] && continue
@@ -224,6 +235,8 @@ stage_env() {
     pip freeze > "$dir/pip-freeze.txt" 2>&1
     lscpu > "$dir/lscpu.txt" 2>&1
     free -h > "$dir/free.txt" 2>&1
+    df -h "$WORKDIR" "$OUT" > "$dir/df.txt" 2>&1               # disk space at start
+    du -sh "$WORKDIR"/saved_models "$WORKDIR"/wandb > "$dir/du-leftovers.txt" 2>&1
     [ -n "${SLURM_JOB_ID:-}" ] && scontrol show job "$SLURM_JOB_ID" > "$dir/scontrol-job.txt" 2>&1
     git -C "$REPO" log -1 --format='%H %an %ad %s' > "$dir/git-fork.txt" 2>&1
     git -C "$REPO" status --porcelain >> "$dir/git-fork.txt" 2>&1
@@ -313,6 +326,69 @@ stage_bench() {
         --width "$WIDTH" --steps "$steps" --launches "$LAUNCHES" \
         --measured "$MEASURED" --seed "$seed" --timeout "$TIMEOUT" \
         $RUNNER_FLAGS $data $retry --policies $variants $dry
+    local rc=$?
+    # 3 = the runner stopped because the disk is nearly full: do not go on
+    [ "$rc" = 3 ] && { echo "Disk nearly full, stopping the job."; ABORT=1; }
+    return "$rc"
+}
+
+# smoke: every variant of the study once, with a short measurement (5
+# updates), then the whole analysis chain on that data. The expensive stages
+# only start if this passes (ABORT otherwise). Failed smoke launches are run
+# again on the next submission, finished ones are kept.
+stage_smoke() {
+    local marker="$OUT/smoke_start.marker" stage steps variants seed data="" dry=""
+    mkdir -p "$OUT/smoke"
+    [ -f "$marker" ] || : > "$marker"
+    [ "$STUDY" = q025 ] && data="--data_dir $DATA_0P25"
+    [ "$DRY_RUN" = 1 ] && dry="--dry_run"
+    for stage in $(python "$DESIGN" --study "$STUDY" --stages); do
+        steps=$(python "$DESIGN" --study "$STUDY" --steps "$stage") || return 1
+        variants=$(python "$DESIGN" --study "$STUDY" --variants "$stage") || return 1
+        seed=$(( $(python "$DESIGN" --study "$STUDY" --seed "$stage") + 1000 ))
+        if [ -f "$OUT/compile_unavailable" ]; then
+            variants=$(printf '%s\n' $variants | grep -v '+compile$' | tr '\n' ' ')
+        fi
+        echo "--- smoke $stage (T=$steps): $(echo $variants | wc -w) variants, 1 launch each"
+        # shellcheck disable=SC2086
+        python "$REPO/benchmarks/run_ckpt_policy_benchmark.py" \
+            --workdir "$WORKDIR" --session_dir "$OUT/smoke/$stage" \
+            --width "$WIDTH" --steps "$steps" --launches 1 --measured 5 \
+            --seed "$seed" --timeout "$TIMEOUT" --retry_failed \
+            $RUNNER_FLAGS $data --policies $variants $dry
+        [ "$?" = 3 ] && { echo "Disk nearly full, stopping the job."; ABORT=1; return 1; }
+    done
+    [ "$DRY_RUN" = 1 ] && return 0
+    local ok=0
+    # 1. no checkpoint file may have appeared
+    local leftovers
+    leftovers=$(find "$WORKDIR/saved_models" -name '*.ckpt' -newer "$marker" 2>/dev/null | head -3)
+    if [ -n "$leftovers" ]; then
+        echo "SMOKE FAIL: checkpoint files were written (--no_checkpoints not effective):"
+        echo "$leftovers"; ok=1
+    fi
+    # 2. every variant of the design ran, passed its audit
+    python "$REPO/benchmarks/smoke_verdict.py" --study "$STUDY" \
+        --root "$OUT/smoke" --launches "$LAUNCHES" \
+        --json "$OUT/smoke_verdict.json" | tee "$OUT/smoke_verdict.txt"
+    [ "${PIPESTATUS[0]}" = 0 ] || ok=1
+    # 3. the analysis chain (tables and plot) works on this data
+    python "$REPO/benchmarks/pareto_collect.py" --root "$OUT/smoke" \
+        --output_dir "$OUT/smoke_collected" --design_launches 1 \
+        --study "$STUDY" > "$OUT/smoke_collect.txt" 2>&1 \
+        || { echo "SMOKE FAIL: pareto_collect.py failed (see smoke_collect.txt)"; ok=1; }
+    python "$REPO/benchmarks/pareto_plot.py" \
+        --points "$OUT/smoke_collected/pareto_points.csv" \
+        --out_dir "$OUT/smoke_plots" --table > "$OUT/smoke_plot.txt" 2>&1 \
+        || { echo "SMOKE FAIL: pareto_plot.py failed (see smoke_plot.txt)"; ok=1; }
+    echo "disk free on $WORKDIR: $(df -h --output=avail "$WORKDIR" | tail -1)"
+    if [ "$ok" = 0 ]; then
+        echo "SMOKE TEST PASSED: the main stages can start"
+        return 0
+    fi
+    echo "SMOKE TEST FAILED: the main stages were NOT started. Send back $OUT/smoke_verdict.txt and the folder $OUT/smoke."
+    ABORT=1
+    return 1
 }
 
 stage_collect() {
@@ -330,6 +406,7 @@ for stage in $STAGES; do
         roofline)   run_stage roofline stage_roofline ;;
         work)       run_stage work stage_work ;;
         profile)    run_stage profile stage_profile ;;
+        smoke)      run_stage smoke stage_smoke ;;
         t6_main|t2_main|t1_main|t6_compile|t6_nd|t2_nd|t1_nd|t1_q|t2_q) run_stage "$stage" stage_bench "$stage" ;;
         collect)    FORCE_SAVE=$FORCE; FORCE=1; run_stage collect stage_collect; FORCE=$FORCE_SAVE ;;
         *) die "unknown stage '$stage' (see the header of this file)" ;;

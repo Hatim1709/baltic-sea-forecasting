@@ -7,6 +7,8 @@ It answers, in plain words, the questions that would otherwise cost hours:
   * Is the sample data where the training expects it?
   * Is the project's reference_workload.py found (needed for comparable runs)?
   * Does torch.compile work here? (needed only for --compile_layers)
+  * Is there enough free disk, and does the checkout know --no_checkpoints
+    (without it every launch writes a 1.7 GB checkpoint)?
 
 Exit code: 0 = all fine, 1 = a blocking problem (do not start the benchmark),
 2 = only torch.compile is unavailable (the benchmark itself can still run;
@@ -19,6 +21,8 @@ Usage (inside the GPU allocation, with the environment activated):
 # Standard library
 import argparse
 import importlib
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -56,6 +60,67 @@ def check_code():
             )
         ]
     return [(OK, f"checkpoint policies found ({checkpointing.__file__})")]
+
+
+MIN_FREE_GIB = 30
+LEFTOVER_WARN_GIB = 2
+
+
+def folder_gib(path):
+    """Size of a folder in GiB (0 if it does not exist)"""
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return total / 2**30
+
+
+def check_disk(workdir, minimum_gib=MIN_FREE_GIB):
+    """Free space of the work folder and leftovers of earlier runs"""
+    free = shutil.disk_usage(workdir).free / 2**30
+    results = []
+    if free < minimum_gib:
+        results.append(
+            (
+                FAIL,
+                f"only {free:.0f} GiB free on the disk of {workdir} (need "
+                f"{minimum_gib}). Free space first (see PARETO.md, "
+                "'Disk space').",
+            )
+        )
+    else:
+        results.append((OK, f"{free:.0f} GiB free on the disk of {workdir}"))
+    for name in ("saved_models", "wandb"):
+        size = folder_gib(Path(workdir) / name)
+        if size > LEFTOVER_WARN_GIB:
+            results.append(
+                (
+                    WARN,
+                    f"{workdir}/{name} holds {size:.1f} GiB from earlier "
+                    "runs; if they are benchmark runs, delete them (see "
+                    "PARETO.md, 'Disk space').",
+                )
+            )
+    return results
+
+
+def check_no_checkpoints(source):
+    """The checkout must know --no_checkpoints, else the disk fills up"""
+    text = (Path(source) / "neural_lam" / "train_model.py").read_text(
+        encoding="utf-8"
+    )
+    if '"--no_checkpoints"' in text:
+        return [(OK, "train_model has --no_checkpoints (no checkpoint files)")]
+    return [
+        (
+            FAIL,
+            "train_model has no --no_checkpoints: old checkout, every launch "
+            "would write a 1.7 GB checkpoint. git pull on branch nils.",
+        )
+    ]
 
 
 def check_gpu(torch):
@@ -177,6 +242,9 @@ def main(argv=None):
 
     results = check_python() + check_code()
     results += check_data(args.workdir)
+    results += check_no_checkpoints(source)
+    if Path(args.workdir).is_dir():
+        results += check_disk(args.workdir)
     results += check_reference(args.reference, source)
     try:
         # Third-party
