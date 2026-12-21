@@ -692,6 +692,16 @@ def build_parser():
         "results; 'layer' and 'both' recompute more (default: step)",
     )
     parser.add_argument(
+        "--halo_cache",
+        action="store_true",
+        help="Graph-parallel training with checkpoint granularity 'step' or "
+        "'both': keep the halo rows each checkpointed step receives in its "
+        "forward pass and reuse them when backward recomputes the step, "
+        "instead of exchanging them again. Same results; one halo exchange "
+        "less per layer and step, at the memory of one step's received "
+        "halo rows. No effect otherwise (default: False)",
+    )
+    parser.add_argument(
         "--limit_train_batches",
         type=float,
         default=None,
