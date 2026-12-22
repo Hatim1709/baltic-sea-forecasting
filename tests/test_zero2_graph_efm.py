@@ -10,7 +10,8 @@ take two updates in float64:
 
 Each parameter is accumulated once per backward pass, so ZeRO-2 reduce-
 scatters exactly the flat buckets ZeRO-1 does, only earlier: its weights must
-be **bit-identical** to ZeRO-1, and both equal to the serial model to float64
+be **bit-identical** to ZeRO-1 on the CPU (to float64 rounding on CUDA, whose
+scatter-adds use atomics), and both equal to the serial model to float64
 rounding. Buckets are small (2 KiB) so that many complete during backward;
 the test checks that reduce-scatters ran inside backward (with the halo
 exchanges in between) and that few whole gradients survive it. Owner-valid
@@ -152,9 +153,17 @@ def _check(gp, device, checkpoint, mode, granularity=None, halo_cache=False):
             f"halo_cache={halo_cache} step {step}"
         )
         for actual, other in zip(stage2_model.parameters(), stage1_model.parameters()):
-            if not torch.equal(actual, other):
-                difference = (actual - other).abs().max().item()
-                raise AssertionError(f"{label}: ZeRO-2 != ZeRO-1 ({difference})")
+            if device.type == "cpu":
+                if not torch.equal(actual, other):
+                    difference = (actual - other).abs().max().item()
+                    raise AssertionError(f"{label}: ZeRO-2 != ZeRO-1 ({difference})")
+            else:
+                # CUDA scatter-adds use atomics: two copies of the model need
+                # not agree to the last bit, whatever the optimizer does.
+                torch.testing.assert_close(
+                    actual, other, rtol=1e-12, atol=1e-14,
+                    msg=f"{label}: ZeRO-2 != ZeRO-1",
+                )
         original._compare_parameters(stage2_model, reference, f"ZeRO-2 {label}")
         if any(p.grad is not None for p in parameters):
             raise AssertionError(f"{label}: a gradient survived the step")
