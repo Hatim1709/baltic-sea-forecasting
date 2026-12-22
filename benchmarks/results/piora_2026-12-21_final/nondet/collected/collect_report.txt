@@ -1,0 +1,101 @@
+432 launches from 3 session file(s)
+SHORT    T=6 unroll+compile: 0 of 8 launches completed
+SHORT    T=6 unroll@k3+compile: 0 of 8 launches completed
+SHORT    T=6 unroll@k5+compile: 0 of 8 launches completed
+SHORT    T=6 internal+compile: 0 of 8 launches completed
+SHORT    T=6 latent+compile: 0 of 8 launches completed
+SHORT    T=6 latent@k5+compile: 0 of 8 launches completed
+SHORT    T=2 unroll+compile: 0 of 8 launches completed
+SHORT    T=2 unroll@k1+compile: 0 of 8 launches completed
+SHORT    T=2 internal+compile: 0 of 8 launches completed
+SHORT    T=2 latent+compile: 0 of 8 launches completed
+SHORT    T=2 latent@k1+compile: 0 of 8 launches completed
+SHORT    T=1 unroll+compile: 0 of 8 launches completed
+SHORT    T=1 internal+compile: 0 of 8 launches completed
+SHORT    T=1 latent+compile: 0 of 8 launches completed
+FAILED   T=1 internal+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+PRECISION T=1 latent: relative half-width 0.05862139827935353 above the 5% target or too few launches for an interval
+DRIFT    T=1 latent: second half of the launches +7.8% vs first half (check collection order)
+FAILED   T=1 latent+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=1 latent+selective: second half of the launches +6.9% vs first half (check collection order)
+DRIFT    T=1 off+compile: second half of the launches -4.0% vs first half (check collection order)
+FAILED   T=1 unroll+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=1 unroll+internal: second half of the launches +2.1% vs first half (check collection order)
+PRECISION T=1 unroll+selective: relative half-width 0.06002208420015346 above the 5% target or too few launches for an interval
+DRIFT    T=2 internal: second half of the launches +2.5% vs first half (check collection order)
+FAILED   T=2 internal+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=2 latent: second half of the launches -2.2% vs first half (check collection order)
+FAILED   T=2 latent+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+PRECISION T=2 latent+selective: relative half-width 0.09376452442370346 above the 5% target or too few launches for an interval
+FAILED   T=2 latent@k1+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=2 selective: second half of the launches +12.9% vs first half (check collection order)
+DRIFT    T=2 unroll: second half of the launches +4.6% vs first half (check collection order)
+FAILED   T=2 unroll+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=2 unroll+selective: second half of the launches +6.6% vs first half (check collection order)
+FAILED   T=2 unroll@k1+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+FAILED   T=6 internal+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=6 latent: second half of the launches +2.6% vs first half (check collection order)
+FAILED   T=6 latent+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=6 latent+internal: second half of the launches -2.0% vs first half (check collection order)
+DRIFT    T=6 latent@k1: second half of the launches -1.1% vs first half (check collection order)
+FAILED   T=6 latent@k5+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+DRIFT    T=6 off: second half of the launches +1.1% vs first half (check collection order)
+FAILED   T=6 unroll+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+FAILED   T=6 unroll@k3+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+FAILED   T=6 unroll@k5+compile: 8 launch(es) failed/timed out/failed the audit - look at them before using this point
+
+ T variant                     n                  time ms [95% CI]  peak MiB  status
+ 1 internal                    8         330.6 [324.1, 337.5]      9405  non_dominated
+ 1 internal+compile            0              no result (8 failed)
+ 1 latent                      8         383.6 [363.1, 408.1]     12641  dominated
+ 1 latent+compile              0              no result (8 failed)
+ 1 latent+internal             8         449.6 [435.1, 466.9]      9068  non_dominated
+ 1 latent+selective            8         450.1 [429.8, 468.9]     11450  dominated
+ 1 off                         8         267.2 [256.7, 277.2]     14937  non_dominated
+ 1 off+compile                 8         208.4 [205.0, 211.6]     13495  -
+ 1 selective                   8         325.4 [318.2, 332.2]     11184  non_dominated
+ 1 unroll                      8         365.0 [357.5, 372.7]     14369  dominated
+ 1 unroll+compile              0              no result (8 failed)
+ 1 unroll+internal             8         429.0 [423.4, 434.2]      9418  dominated
+ 1 unroll+selective            8         430.6 [407.4, 459.1]     12208  dominated
+ 2 internal                    8         626.1 [617.0, 635.8]     13117  non_dominated
+ 2 internal+compile            0              no result (8 failed)
+ 2 latent                      8         710.6 [696.8, 724.8]     13223  dominated
+ 2 latent+compile              0              no result (8 failed)
+ 2 latent+internal             8         814.7 [799.6, 833.6]      9501  non_dominated
+ 2 latent+selective            8         840.6 [772.1, 929.7]     14125  dominated
+ 2 latent@k1                   8         612.0 [591.3, 630.5]     14969  dominated_means_only
+ 2 latent@k1+compile           0              no result (8 failed)
+ 2 off                         8         485.8 [479.3, 491.5]     25918  non_dominated
+ 2 off+compile                 8         395.0 [390.3, 400.4]     23292  -
+ 2 selective                   8         613.5 [586.1, 641.2]     17543  dominated_means_only
+ 2 unroll                      8         676.5 [657.2, 696.3]     14953  dominated
+ 2 unroll+compile              0              no result (8 failed)
+ 2 unroll+internal             8         792.1 [776.8, 809.8]      9853  non_dominated
+ 2 unroll+selective            8         859.5 [817.9, 897.2]     14882  dominated
+ 2 unroll@k1                   8         591.3 [568.0, 612.9]     14969  non_dominated
+ 2 unroll@k1+compile           0              no result (8 failed)
+ 6 internal                    8        1814.6 [1799.0, 1832.5]     27937  dominated
+ 6 internal+compile            0              no result (8 failed)
+ 6 latent                      8        2006.5 [1976.3, 2037.3]     13313  non_dominated
+ 6 latent+compile              0              no result (8 failed)
+ 6 latent+internal             8        2453.7 [2429.0, 2480.2]      9594  non_dominated
+ 6 latent+selective            8        2330.5 [2303.9, 2362.8]     24811  dominated
+ 6 latent@k1                   8        1464.6 [1456.1, 1478.1]     58850  dominated_means_only
+ 6 latent@k3                   8        1663.5 [1653.7, 1675.2]     36954  dominated_means_only
+ 6 latent@k5                   8        1896.9 [1871.5, 1924.5]     15052  dominated_means_only
+ 6 latent@k5+compile           0              no result (8 failed)
+ 6 off                         8        1361.9 [1353.3, 1371.9]     69802  non_dominated
+ 6 off+compile                 8        1114.3 [1110.0, 1118.9]     62400  -
+ 6 selective                   8        1709.7 [1680.6, 1751.5]     42964  dominated
+ 6 unroll                      8        1911.5 [1885.3, 1941.3]     15042  non_dominated
+ 6 unroll+compile              0              no result (8 failed)
+ 6 unroll+internal             8        2353.9 [2340.4, 2369.7]      9939  non_dominated
+ 6 unroll+selective            8        2292.9 [2233.7, 2360.2]     25569  dominated
+ 6 unroll@k1                   8        1455.0 [1444.2, 1467.6]     58849  non_dominated
+ 6 unroll@k2                   8        1554.8 [1540.9, 1569.0]     47900  non_dominated
+ 6 unroll@k3                   8        1638.5 [1623.8, 1653.4]     36950  non_dominated
+ 6 unroll@k3+compile           0              no result (8 failed)
+ 6 unroll@k4                   8        1729.8 [1713.7, 1748.7]     26002  non_dominated
+ 6 unroll@k5                   8        1830.0 [1812.1, 1849.2]     15052  non_dominated
+ 6 unroll@k5+compile           0              no result (8 failed)
