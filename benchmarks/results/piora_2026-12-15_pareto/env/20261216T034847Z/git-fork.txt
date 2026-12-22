@@ -1,0 +1,1 @@
+ec31f641ee16bf4dd187e58b671dc02afd95d690 nkienle Tue Dec 15 13:19:21 2026 +0000 Add Pareto plot script (confidence intervals, frontier, partial-unroll path)

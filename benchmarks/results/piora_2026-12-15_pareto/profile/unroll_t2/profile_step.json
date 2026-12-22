@@ -1,0 +1,457 @@
+{
+ "meta": {
+  "torch": "2.6.0+cu124",
+  "device": "NVIDIA A100 80GB PCIe",
+  "policy": "unroll",
+  "ckpt_unroll_steps": -1,
+  "ar_steps_train": 2,
+  "hidden_dim": 1024,
+  "batch_idx": 3,
+  "regions_saved_valid": false,
+  "compiled_graphs": {}
+ },
+ "static_mib": 2893.18212890625,
+ "phases": {
+  "forward": {
+   "ms": 1267.3165388405323,
+   "peak_mib": 9639.17138671875,
+   "allocated_end_mib": 2347.84716796875
+  },
+  "backward": {
+   "ms": 1418.9137294888496,
+   "peak_mib": 18726.3662109375,
+   "allocated_end_mib": 2895.7724609375
+  },
+  "optimizer": {
+   "ms": 17.45668426156044,
+   "peak_mib": 3449.48291015625,
+   "allocated_end_mib": 2895.77197265625
+  }
+ },
+ "saved_by_dtype_mib": {
+  "bool": 0.08077239990234375,
+  "float32": 18.416107177734375
+ },
+ "regions": [
+  {
+   "name": "<outside regions>",
+   "calls": 0,
+   "saved_mib": 18.49687957763672,
+   "incl_ms": 0.0,
+   "self_ms": 0.0
+  },
+  {
+   "name": "interior_embedder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 16.439295649528503,
+   "self_ms": 0.1996798887848854
+  },
+  {
+   "name": "interior_embedder.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 13.008895799517632,
+   "self_ms": 13.008895799517632
+  },
+  {
+   "name": "interior_embedder.1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.3962880000472069,
+   "self_ms": 0.3962880000472069
+  },
+  {
+   "name": "interior_embedder.2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.2339199632406235,
+   "self_ms": 1.2339199632406235
+  },
+  {
+   "name": "interior_embedder.3",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.6005119979381561,
+   "self_ms": 1.6005119979381561
+  },
+  {
+   "name": "g2m_embedder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 4.022271931171417,
+   "self_ms": 0.2365439347922802
+  },
+  {
+   "name": "g2m_embedder.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.7505920007824898,
+   "self_ms": 0.7505920007824898
+  },
+  {
+   "name": "g2m_embedder.1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.3553280048072338,
+   "self_ms": 0.3553280048072338
+  },
+  {
+   "name": "g2m_embedder.2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.1182079911231995,
+   "self_ms": 1.1182079911231995
+  },
+  {
+   "name": "g2m_embedder.3",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.561599999666214,
+   "self_ms": 1.561599999666214
+  },
+  {
+   "name": "m2g_embedder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 5.266431927680969,
+   "self_ms": 0.09830395132303238
+  },
+  {
+   "name": "m2g_embedder.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.9564159959554672,
+   "self_ms": 0.9564159959554672
+  },
+  {
+   "name": "m2g_embedder.1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.46592000871896744,
+   "self_ms": 0.46592000871896744
+  },
+  {
+   "name": "m2g_embedder.2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.06496000289917,
+   "self_ms": 1.06496000289917
+  },
+  {
+   "name": "m2g_embedder.3",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 2.6808319687843323,
+   "self_ms": 2.6808319687843323
+  },
+  {
+   "name": "mesh_embedders.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.3680639564990997,
+   "self_ms": 1.3680639564990997
+  },
+  {
+   "name": "mesh_embedders.1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 2.4647679924964905,
+   "self_ms": 2.4647679924964905
+  },
+  {
+   "name": "m2m_embedders.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 5.915647983551025,
+   "self_ms": 5.915647983551025
+  },
+  {
+   "name": "m2m_embedders.1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.4622720181941986,
+   "self_ms": 1.4622720181941986
+  },
+  {
+   "name": "mesh_up_embedders.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 2.2138879895210266,
+   "self_ms": 2.2138879895210266
+  },
+  {
+   "name": "mesh_down_embedders.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 2.789375990629196,
+   "self_ms": 2.789375990629196
+  },
+  {
+   "name": "interior_current_embedder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 4.444159984588623,
+   "self_ms": 0.07679993659257889
+  },
+  {
+   "name": "interior_current_embedder.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.3946880102157593,
+   "self_ms": 1.3946880102157593
+  },
+  {
+   "name": "interior_current_embedder.1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.26316799968481064,
+   "self_ms": 0.26316799968481064
+  },
+  {
+   "name": "interior_current_embedder.2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.1468800008296967,
+   "self_ms": 1.1468800008296967
+  },
+  {
+   "name": "interior_current_embedder.3",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.5626240372657776,
+   "self_ms": 1.5626240372657776
+  },
+  {
+   "name": "encoder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 379.3710708618164,
+   "self_ms": 0.7818831354379654
+  },
+  {
+   "name": "encoder.g2m_gnn",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 143.27091217041016,
+   "self_ms": 143.27091217041016
+  },
+  {
+   "name": "encoder.pre_mesh_proj",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.4331519976258278,
+   "self_ms": 0.4331519976258278
+  },
+  {
+   "name": "encoder.intra_level_gnns.0.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 162.98598861694336,
+   "self_ms": 162.98598861694336
+  },
+  {
+   "name": "encoder.mesh_up_gnns.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 31.219711780548096,
+   "self_ms": 31.219711780548096
+  },
+  {
+   "name": "encoder.intra_level_gnns.1.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 40.282111167907715,
+   "self_ms": 40.282111167907715
+  },
+  {
+   "name": "encoder.latent_param_map",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.3973119929432869,
+   "self_ms": 0.3973119929432869
+  },
+  {
+   "name": "decoder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1571.8553466796875,
+   "self_ms": 1.1560887917876244
+  },
+  {
+   "name": "decoder.latent_embedder",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 3.8154239654541016,
+   "self_ms": 3.8154239654541016
+  },
+  {
+   "name": "decoder.grid_update_mlp",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 4.2762240171432495,
+   "self_ms": 4.2762240171432495
+  },
+  {
+   "name": "decoder.g2m_gnn",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 121.2600326538086,
+   "self_ms": 121.2600326538086
+  },
+  {
+   "name": "decoder.pre_mesh_proj",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.4331519976258278,
+   "self_ms": 0.4331519976258278
+  },
+  {
+   "name": "decoder.intra_up_gnns.0.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 162.3009262084961,
+   "self_ms": 162.3009262084961
+  },
+  {
+   "name": "decoder.intra_up_gnns.0.module_1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 169.75052642822266,
+   "self_ms": 169.75052642822266
+  },
+  {
+   "name": "decoder.intra_up_gnns.0.module_2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 158.43123245239258,
+   "self_ms": 158.43123245239258
+  },
+  {
+   "name": "decoder.mesh_up_gnns.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 30.312447547912598,
+   "self_ms": 30.312447547912598
+  },
+  {
+   "name": "decoder.intra_up_gnns.1.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 52.48819065093994,
+   "self_ms": 52.48819065093994
+  },
+  {
+   "name": "decoder.intra_up_gnns.1.module_1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 39.74348831176758,
+   "self_ms": 39.74348831176758
+  },
+  {
+   "name": "decoder.intra_up_gnns.1.module_2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 45.84857654571533,
+   "self_ms": 45.84857654571533
+  },
+  {
+   "name": "decoder.mesh_down_gnns.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 35.941375732421875,
+   "self_ms": 35.941375732421875
+  },
+  {
+   "name": "decoder.intra_down_gnns.0.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 158.06464004516602,
+   "self_ms": 158.06464004516602
+  },
+  {
+   "name": "decoder.intra_down_gnns.0.module_1",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 164.3591651916504,
+   "self_ms": 164.3591651916504
+  },
+  {
+   "name": "decoder.intra_down_gnns.0.module_2",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 158.01036834716797,
+   "self_ms": 158.01036834716797
+  },
+  {
+   "name": "decoder.post_mesh_proj",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.6594560146331787,
+   "self_ms": 0.6594560146331787
+  },
+  {
+   "name": "decoder.m2g_gnn",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 263.48748779296875,
+   "self_ms": 263.48748779296875
+  },
+  {
+   "name": "decoder.param_map",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 1.516543984413147,
+   "self_ms": 1.516543984413147
+  },
+  {
+   "name": "prior_model",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 359.76563262939453,
+   "self_ms": 0.7778581753373146
+  },
+  {
+   "name": "prior_model.g2m_gnn",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 129.9046401977539,
+   "self_ms": 129.9046401977539
+  },
+  {
+   "name": "prior_model.pre_mesh_proj",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.4331519976258278,
+   "self_ms": 0.4331519976258278
+  },
+  {
+   "name": "prior_model.intra_level_gnns.0.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 157.4287338256836,
+   "self_ms": 157.4287338256836
+  },
+  {
+   "name": "prior_model.mesh_up_gnns.0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 31.077375888824463,
+   "self_ms": 31.077375888824463
+  },
+  {
+   "name": "prior_model.intra_level_gnns.1.module_0",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 39.7445125579834,
+   "self_ms": 39.7445125579834
+  },
+  {
+   "name": "prior_model.latent_param_map",
+   "calls": 4,
+   "saved_mib": 0.0,
+   "incl_ms": 0.3993599861860275,
+   "self_ms": 0.3993599861860275
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+Eager vs --compile_layers, ETH student cluster, RTX 5060 Ti, width 512, commit 9c56ab9.
+Lines are: off (1 step) forward, backward; unroll (2 steps) forward, backward.
+
+== eager (profile_runs_20261127T074056Z)
+  forward        655.9 ms   peak      8701 MiB   still allocated at end      6104
+  backward       182.9 ms   peak      6195 MiB   still allocated at end       812
+  forward       1315.2 ms   peak      4207 MiB   still allocated at end       691
+  backward      1663.9 ms   peak      8709 MiB   still allocated at end       817
+
+== compiled (profile_runs_20261127T074311Z), train.log: "torch.compile: 21 GNN layers compiled"
+  forward        598.4 ms   peak      7968 MiB   still allocated at end      5432
+  backward       176.1 ms   peak      5622 MiB   still allocated at end       812
+  forward       1207.7 ms   peak      4149 MiB   still allocated at end       692
+  backward      1524.4 ms   peak      7978 MiB   still allocated at end       819

@@ -1,0 +1,6 @@
+policy,launches,operations,backward_starts_at_op,peak_gib_above_baseline,peak_min_gib,peak_max_gib,peak_at_op,peak_phase,max_dev_mib,operations_max,same_operations_in_all_launches,same_operations_any_order,distinct_orders,positions_moved_max,first_difference_at_op,peak_true_over_sampled_mib
+off,5,8928,3061,11.191,11.191,11.192,2817,forward,170.5,8928,False,True,2,18,3421,883.2
+unroll,5,13452,3058,5.883,5.883,5.883,9066,backward,170.6,13452,False,True,2,18,5312,884.7
+internal,5,12250,3061,5.137,5.137,5.146,4183,backward,174.4,12250,False,True,2,18,3744,1055.0
+unroll+internal,5,15682,3058,3.434,3.434,3.434,11469,backward,167.0,15682,False,True,2,18,5310,1065.9
+latent,5,14410,3298,5.042,5.042,5.042,9341,backward,14.0,14410,True,True,1,0,,886.5

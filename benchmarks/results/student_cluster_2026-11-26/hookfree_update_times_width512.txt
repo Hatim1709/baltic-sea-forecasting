@@ -1,0 +1,4 @@
+Update times without profiler hooks (step-measurements CSV, last 4 of 10 updates, ms)
+off,    1 forecast step : 867.99 866.31 866.89 866.83
+unroll, 2 forecast steps: 3038.95 3039.94 3038.52 3038.41
+(profiled totals: off 880 ms, unroll 3111 ms, so the hooks add about 2%)

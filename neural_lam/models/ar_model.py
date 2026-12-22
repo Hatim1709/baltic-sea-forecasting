@@ -11,7 +11,7 @@ import torch
 import xarray as xr
 
 # Local
-from .. import metrics, utils, vis
+from .. import checkpointing, metrics, utils, vis
 from ..config import NeuralLAMConfig
 from ..datastore import BaseDatastore
 from ..loop_progress import repair_epoch_progress
@@ -374,85 +374,104 @@ class ARModel(pl.LightningModule):
         self.spatial_loss_maps = []
 
         # Whether to perform gradient checkpointing at each unroll step.
-        # On by default whenever more than one step is unrolled, since the
-        # stored activations then scale with the number of steps. Kept as a
-        # mutable flag so that the multi-phase schedules in train_model.py can
-        # toggle it when they change ar_steps_train between phases.
-        self.grad_checkpointing = (
-            args.grad_checkpointing or args.ar_steps_train > 1
+        # With the default policy "auto" this is on whenever more than one
+        # step is unrolled, since the stored activations then scale with the
+        # number of steps. Kept as a mutable flag so that the multi-phase
+        # schedules in train_model.py can toggle it (via update_checkpointing)
+        # when they change ar_steps_train between phases.
+        # Other policies (--ckpt_policy) are described in checkpointing.py.
+        self.ckpt_policy = getattr(args, "ckpt_policy", "auto")
+        # How many forecast steps get step-level checkpointing when it is
+        # on: the first K steps (-1 = all), see checkpointing.py
+        self.ckpt_unroll_steps = getattr(args, "ckpt_unroll_steps", -1)
+        self.grad_checkpointing, _ = checkpointing.policy_flags(
+            self.ckpt_policy, args.grad_checkpointing, args.ar_steps_train
         )
-        # Where checkpointing applies when it is on (see unroll_ckpt_func).
-        # Also mutable: benchmark runners set it after building the model.
-        self.checkpoint_granularity = getattr(
-            args, "checkpoint_granularity", "step"
-        )
-        # Value last written to the graph layers' checkpoint_layer flags
-        self._layers_checkpointed = False
+        # Per-layer (internal) checkpointing is applied later, in
+        # update_checkpointing, since subclasses create the GNN layers after
+        # this constructor has run.
         # Graph-parallel runs only: reuse the halo rows of a checkpointed
-        # step in its recomputation (see unroll_ckpt_func). On by default,
-        # as in train_model's --halo_cache. Mutable as well.
+        # step block in its recomputation (see run_step_block). On by
+        # default, as in train_model's --halo_cache. Mutable.
         self.halo_cache = getattr(args, "halo_cache", True)
 
-    def unroll_ckpt_func(self, func, *args):
-        """Run one unroll step, optionally with gradient checkpointing.
+    def update_checkpointing(self, ar_steps_train):
+        """Apply the checkpoint policy for a training phase.
 
-        ``checkpoint_granularity`` says what is checkpointed while
-        ``grad_checkpointing`` is on:
-
-        "step" (default)
-            the whole step: forward keeps only the step's inputs, and
-            backward recomputes the step and holds all its intermediate
-            tensors at once.
-        "layer"
-            every graph layer (``InteractionNet``, ``PropagationNet``,
-            ``FlexibleNet``) on its own: forward keeps the inputs of each
-            layer, backward recomputes one layer at a time. The step itself
-            is not checkpointed, so the layer inputs of every step are kept.
-        "both"
-            the step, and inside its recomputation every layer: forward
-            keeps the step's inputs, backward holds the layer inputs of one
-            step plus one layer's intermediates. Each layer runs three times.
-
-        All three give the same values and gradients. Checkpointing only
-        saves memory while a graph is being built for backward, so it is
-        skipped during validation/test and under torch.no_grad(), where it
-        would only add bookkeeping overhead.
+        Sets the step-level switch (grad_checkpointing) and switches the
+        per-layer checkpointing of all GNN layers on or off. Called once after
+        the model is built and again whenever ar_steps_train changes or a
+        runner changes ``ckpt_policy`` (the graph-parallel runtime keeps the
+        layer objects when it wraps them, so the switches stay with them).
         """
-        # Self-contained (no module names, no other methods): the
-        # graph-parallel tests compile this method from source alone.
-        # getattr: models built without ARModel.__init__ keep "step".
-        granularity = getattr(self, "checkpoint_granularity", "step")
-        if granularity not in ("step", "layer", "both"):
+        unroll, internal = checkpointing.policy_flags(
+            self.ckpt_policy,
+            self.args.grad_checkpointing,
+            ar_steps_train,
+        )
+        if (
+            checkpointing.uses_latent_split(self.ckpt_policy)
+            and not self.supports_latent_split
+        ):
             raise ValueError(
-                "checkpoint_granularity must be 'step', 'layer' or 'both', "
-                f"not {granularity!r}"
+                f"--ckpt_policy {self.ckpt_policy} cuts each step at the "
+                f"latent variable, which {type(self).__name__} does not "
+                "have; use unroll, internal or selective instead"
             )
-        active = (
+        self.grad_checkpointing = unroll
+        # Whether checkpointed steps are cut in two at the latent (GraphEFM)
+        self.ckpt_latent = checkpointing.uses_latent_split(self.ckpt_policy)
+        checkpointing.set_internal_checkpointing(self, internal)
+
+    # Models with an encoder/decoder split at a latent variable set this and
+    # implement the latent cut (see checkpointing.py, policy "latent")
+    supports_latent_split = False
+    ckpt_latent = False
+
+    def step_checkpoint_active(self, step=None):
+        """Whether forecast step `step` currently runs as a checkpointed block
+
+        Needs step-level checkpointing on, training mode, recording of
+        gradients and the step being among the first --ckpt_unroll_steps.
+        """
+        return (
             self.grad_checkpointing
             and self.training
             and torch.is_grad_enabled()
-        )
-        layers = active and granularity != "step"
-        if layers != getattr(self, "_layers_checkpointed", False):
-            # The graph layers (InteractionNet, PropagationNet, FlexibleNet)
-            # declare checkpoint_layer; see interaction_net.run_graph_layer.
-            # The graph-parallel runtime keeps the layer objects when it
-            # wraps them, so the flag set here stays with them.
-            for module in self.modules():
-                if hasattr(type(module), "checkpoint_layer"):
-                    module.checkpoint_layer = layers
-            self._layers_checkpointed = layers
-        if active and granularity != "layer":
-            # Graph-parallel runs: with halo_cache on, the recomputation of
-            # the step replays the halo rows its forward pass received
-            # instead of exchanging them again (graph_parallel.
-            # record_and_replay_halos, installed as halo_cache_wrapper).
-            wrapper = getattr(self, "halo_cache_wrapper", None)
-            if getattr(self, "halo_cache", False) and wrapper is not None:
-                func = wrapper(func)
-            return torch.utils.checkpoint.checkpoint(
-                func, *args, use_reentrant=False
+            and checkpointing.step_is_checkpointed(
+                step, getattr(self, "ckpt_unroll_steps", -1)
             )
+        )
+
+    def run_step_block(self, func, *args):
+        """Run func(*args) as one step-level checkpointed block.
+
+        Graph-parallel runs (``halo_cache_wrapper`` installed by
+        ``graph_parallel.install_graph_parallel``) with ``halo_cache`` on:
+        the recomputation of the block in backward replays the halo rows its
+        forward pass received instead of exchanging them again
+        (``graph_parallel.record_and_replay_halos``). Each block keeps its
+        own cache, so this also holds for the two blocks of the latent cut.
+        """
+        wrapper = getattr(self, "halo_cache_wrapper", None)
+        if getattr(self, "halo_cache", False) and wrapper is not None:
+            func = wrapper(func)
+        return checkpointing.run_step_block(func, *args)
+
+    def unroll_ckpt_func(self, func, *args, step=None):
+        """Run one unroll step, optionally with gradient checkpointing.
+
+        step: index of the forecast step. With --ckpt_unroll_steps K only
+        steps 0..K-1 are checkpointed (the early ones: backward then frees the
+        uncheckpointed late steps first, so their memory is not held at the
+        same time as the recomputation). None means "checkpoint".
+
+        Checkpointing only saves memory while a graph is being built for
+        backward, so it is skipped during validation/test and under
+        torch.no_grad(), where it would only add bookkeeping overhead.
+        """
+        if self.step_checkpoint_active(step):
+            return self.run_step_block(func, *args)
         return func(*args)
 
     def prepare_clamping_params(
@@ -952,6 +971,7 @@ class ARModel(pl.LightningModule):
                 forcing_step,
                 boundary_forcing_step,
                 atmosphere_forcing_step,
+                step=i,
             )
             # state: (B, num_grid_nodes, d_f)
             # pred_std: (B, num_grid_nodes, d_f) or None

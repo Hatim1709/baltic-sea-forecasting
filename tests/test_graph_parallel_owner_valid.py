@@ -21,6 +21,7 @@ on an allocation with enough visible GPUs for the CUDA/NCCL version.
 
 # Standard library
 import ast
+import importlib
 import copy
 import os
 import tempfile
@@ -292,10 +293,12 @@ class _HaloCounter:
 
 
 def _check_graph_efm(gp, device, checkpoint, mode, halo_cache=False):
-    """checkpoint: False, or the checkpoint granularity "step", "layer" or
-    "both". The serial reference always checkpoints whole steps.
-    halo_cache: the recomputation of a checkpointed step replays the halo
-    rows of its forward pass (graph_parallel.record_and_replay_halos)."""
+    """checkpoint: False, or a --ckpt_policy ("unroll", "internal",
+    "unroll+internal", "selective", "latent", ...). The serial reference
+    always uses "unroll" (whole forecast steps).
+    halo_cache: the recomputation of a checkpointed step block replays the
+    halo rows of its forward pass (graph_parallel.record_and_replay_halos)."""
+    checkpointing = importlib.import_module("neural_lam.checkpointing")
     torch.manual_seed(812)
     parallel, owners = original._graph_efm_fixture(device)
     parts = dist.get_world_size()
@@ -311,8 +314,8 @@ def _check_graph_efm(gp, device, checkpoint, mode, halo_cache=False):
         )
     reference = copy.deepcopy(parallel)
     if checkpoint:
-        reference.checkpoint_granularity = "step"
-        parallel.checkpoint_granularity = checkpoint
+        original.set_policy(reference, "unroll")
+        original.set_policy(parallel, checkpoint)
     original_parameters = list(parallel.parameters())
     counts = gp.install_graph_parallel(parallel, owners, mode=mode)
     parallel.halo_cache = halo_cache
@@ -402,10 +405,15 @@ def _check_graph_efm(gp, device, checkpoint, mode, halo_cache=False):
         ):
             actual_loss.backward()
         # Backward runs one halo exchange per forward one; recomputing a
-        # checkpointed step repeats the step's forward exchanges, while
+        # checkpointed step block repeats its forward exchanges, while
         # per-layer checkpointing recomputes only behind the exchange. The
-        # halo cache replays the step's received rows instead.
-        recomputes_exchanges = checkpoint in ("step", "both") and not halo_cache
+        # halo cache replays the block's received rows instead.
+        step_level, layers = (
+            checkpointing.policy_flags(checkpoint, False, 2)
+            if checkpoint
+            else (False, False)
+        )
+        recomputes_exchanges = step_level and not halo_cache
         repeats = 2 if recomputes_exchanges else 1
         if backward_halos.count != repeats * forward_halos.count:
             raise AssertionError(
@@ -413,12 +421,15 @@ def _check_graph_efm(gp, device, checkpoint, mode, halo_cache=False):
                 f"{forward_halos.count} forward and "
                 f"{backward_halos.count} backward halo exchanges"
             )
-        if checkpoint in ("layer", "both") and not all(
-            module.checkpoint_layer
+        switches = [
+            module.ckpt_inner
             for module in parallel.modules()
-            if hasattr(type(module), "checkpoint_layer")
-        ):
-            raise AssertionError("Graph layers were not checkpointed")
+            if hasattr(module, "ckpt_inner")
+        ]
+        if not switches or any(value != layers for value in switches):
+            raise AssertionError(
+                f"Policy {checkpoint}: graph layer switches {set(switches)}"
+            )
         if forward_collectives.count or backward_collectives.count:
             raise AssertionError(
                 "Owner-valid training step issued a collective: "
@@ -496,11 +507,17 @@ def _worker(rank, parts, rendezvous, backend):
         _check_guards(gp, device)
         for mode in ("owner_valid", "sharded"):
             _check_graph_efm(gp, device, checkpoint=False, mode=mode)
-            for granularity in ("step", "layer", "both"):
-                _check_graph_efm(gp, device, checkpoint=granularity, mode=mode)
-            for granularity in ("step", "both"):
+            for policy in (
+                "unroll",
+                "internal",
+                "unroll+internal",
+                "selective",
+                "latent",
+            ):
+                _check_graph_efm(gp, device, checkpoint=policy, mode=mode)
+            for policy in ("unroll", "unroll+internal", "latent"):
                 _check_graph_efm(
-                    gp, device, checkpoint=granularity, mode=mode, halo_cache=True
+                    gp, device, checkpoint=policy, mode=mode, halo_cache=True
                 )
     finally:
         dist.destroy_process_group()

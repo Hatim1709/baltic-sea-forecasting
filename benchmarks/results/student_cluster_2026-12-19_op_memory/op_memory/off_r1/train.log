@@ -1,0 +1,136 @@
+/home/nkienle/venv/lib/python3.12/site-packages/torch/cuda/__init__.py:70: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+[rank: 0] Seed set to 20261220
+/home/nkienle/njord-dphpc/external/njord/neural_lam/datastore/mdp.py:196: UserWarning: no state data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/nkienle/njord-dphpc/external/njord/neural_lam/datastore/mdp.py:196: UserWarning: no static data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/nkienle/njord-dphpc/external/njord/neural_lam/datastore/mdp.py:196: UserWarning: no mask data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/nkienle/venv/lib/python3.12/site-packages/lightning_fabric/plugins/environments/slurm.py:204: The `srun` command is available on your system but is not used. HINT: If your intention is to run Lightning on SLURM, prepend your python command with `srun` like so: srun python /home/nkienle/njord-dphpc/external/njord/neural_lam/ ...
+Using bfloat16 Automatic Mixed Precision (AMP)
+GPU available: True (cuda), used: True
+TPU available: False, using: 0 TPU cores
+💡 Tip: For seamless cloud logging and experiment tracking, try installing [litlogger](https://pypi.org/project/litlogger/) to enable LitLogger, which logs metrics and artifacts automatically to the Lightning Experiments platform.
+wandb: WARNING The anonymous setting has no effect and will be removed in a future version.
+wandb: Tracking run with wandb version 0.31.0
+wandb: W&B syncing is set to `offline` in this directory. Run `wandb online` or set WANDB_MODE=online to enable cloud syncing.
+wandb: Run data is saved locally in wandb/offline-run-20261219_131324-rm6rhkh8
+wandb: View this run in the terminal with `wandb leet`
+/home/nkienle/venv/lib/python3.12/site-packages/lightning_fabric/plugins/environments/slurm.py:204: The `srun` command is available on your system but is not used. HINT: If your intention is to run Lightning on SLURM, prepend your python command with `srun` like so: srun python /home/nkienle/njord-dphpc/external/njord/neural_lam/ ...
+Initializing distributed: GLOBAL_RANK: 0, MEMBER: 1/1
+----------------------------------------------------------------------------------------------------
+distributed_backend=nccl
+All distributed processes registered. Starting with 1 processes
+----------------------------------------------------------------------------------------------------
+
+LOCAL_RANK: 0 - CUDA_VISIBLE_DEVICES: [0]
+/home/nkienle/venv/lib/python3.12/site-packages/pytorch_lightning/utilities/model_summary/model_summary.py:242: Precision bf16-mixed is not supported by the model summary.  Estimated model size in MB will not be accurate. Using 32 bits instead.
+The loaded datastore contains the following features:
+ state   : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+ forcing : day_of_year_sin day_of_year_cos
+ static  : deptho mdt sin_lon cos_lon sin_lat cos_lat coast_dist
+ mask    : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+The loaded datastore contains the following features:
+ forcing : sotemair sowinu10 sowinv10 sosudosw sosudolw sowaprec sod2m somslpre
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+Using hidden_dim_grid=256, hidden_dim_mesh_nodes=256, hidden_dim_edge=128, hidden_dim=512
+g2m_dim.shape: 4, m2g_dim.shape: 4
+GraphEFM, self.interior_dim=93, self.boundary_dim=None, self.atmosphere_dim=24, 
+Loaded hierarchical graph with structure:
+level 0 - 7193 nodes, 40638 same-level edges
+  0<->1
+ - 7193 up edges, 7193 down edges
+level 1 - 1812 nodes, 9860 same-level edges
+Loaded graph with 51353 nodes (42348 grid, 9005 mesh)
+HiGraphLatentEncoder hidden_dim: 512, hidden_dim_grid: 256
+HiGraphLatentEncoder hidden_dim: 512, hidden_dim_grid: 256
+┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━┳━━━━━━━┓
+┃    ┃ Name                      ┃ Type               ┃ Params ┃ Mode  ┃ FLOPs ┃
+┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━╇━━━━━━━┩
+│ 0  │ m2m_edge_index            │ BufferList         │      0 │ train │     0 │
+│ 1  │ mesh_up_edge_index        │ BufferList         │      0 │ train │     0 │
+│ 2  │ mesh_down_edge_index      │ BufferList         │      0 │ train │     0 │
+│ 3  │ m2m_features              │ BufferList         │      0 │ train │     0 │
+│ 4  │ mesh_up_features          │ BufferList         │      0 │ train │     0 │
+│ 5  │ mesh_down_features        │ BufferList         │      0 │ train │     0 │
+│ 6  │ mesh_static_features      │ BufferList         │      0 │ train │     0 │
+│ 7  │ interior_embedder         │ MLP                │ 90.4 K │ train │     0 │
+│ 8  │ interior_current_embedder │ MLP                │ 97.5 K │ train │     0 │
+│ 9  │ g2m_embedder              │ MLP                │ 17.4 K │ train │     0 │
+│ 10 │ m2g_embedder              │ MLP                │ 17.4 K │ train │     0 │
+│ 11 │ mesh_embedders            │ ModuleList         │  334 K │ train │     0 │
+│ 12 │ mesh_up_embedders         │ ModuleList         │  266 K │ train │     0 │
+│ 13 │ mesh_down_embedders       │ ModuleList         │  266 K │ train │     0 │
+│ 14 │ m2m_embedders             │ ModuleList         │  532 K │ train │     0 │
+│ 15 │ prior_model               │ HiGraphLatentEnco… │  6.3 M │ train │     0 │
+│ 16 │ encoder                   │ HiGraphLatentEnco… │  6.4 M │ train │     0 │
+│ 17 │ decoder                   │ HiGraphLatentDeco… │ 21.8 M │ train │     0 │
+└────┴───────────────────────────┴────────────────────┴────────┴───────┴───────┘
+Trainable params: 36.2 M                                                        
+Non-trainable params: 0                                                         
+Total params: 36.2 M                                                            
+Total estimated model params size (MB): 144.611                                 
+Modules in train mode: 365                                                      
+Modules in eval mode: 0                                                         
+Total FLOPs: 0                                                                  
+/home/nkienle/venv/lib/python3.12/site-packages/pytorch_lightning/utilities/_pytree.py:21: `isinstance(treespec, LeafSpec)` is deprecated, use `isinstance(treespec, TreeSpec) and treespec.is_leaf()` instead.
+/home/nkienle/venv/lib/python3.12/site-packages/pytorch_lightning/trainer/connectors/data_connector.py:434: The 'train_dataloader' does not have many workers which may be a bottleneck. Consider increasing the value of the `num_workers` argument` to `num_workers=2` in the `DataLoader` to improve performance.
+/home/nkienle/venv/lib/python3.12/site-packages/torch/cuda/__init__.py:70: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Gradient checkpointing active: False
+Checkpoint policy: off
+Measurements CSV: step-measurements-1797682404594340919.csv
+/home/nkienle/venv/lib/python3.12/site-packages/torch/autograd/graph.py:1113: UserWarning: The AccumulateGrad node's stream does not match the stream of the node that produced the incoming gradient. This may incur unnecessary synchronization and break CUDA graph capture if the AccumulateGrad node's stream is the default stream. This mismatch is caused by an AccumulateGrad node created prior to the current iteration being kept alive. This can happen if the autograd graph is still being kept alive by tensors such as the loss, or if you are using DDP, which will stash a reference to the node. To resolve the mismatch, delete all references to the autograd graph or ensure that DDP initialization is performed under the same stream as subsequent forwards. If the mismatch is intentional, you can use torch.autograd.graph.set_warn_on_accumulate_grad_stream_mismatch(False) to suppress this warning. (Triggered internally at /__w/pytorch/pytorch/torch/csrc/autograd/input_buffer.cpp:450.)
+  return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass
+
+warmup step 1: 3758.2 ms, allocated=12683.6 MiB, reserved=13422.0 MiB
+
+warmup step 2: 1472.9 ms, allocated=13102.2 MiB, reserved=13978.0 MiB
+
+warmup step 3: 1471.0 ms, allocated=13116.4 MiB, reserved=13978.0 MiB
+Operation memory trace written to /scratch/users/nkienle/njord-data/op_memory/off_r1/op_memory.json (8928 operations)
+
+warmup step 4: 2604.7 ms, allocated=13116.1 MiB, reserved=14032.0 MiB
+
+warmup step 5: 1470.9 ms, allocated=13098.8 MiB, reserved=14032.0 MiB
+/home/nkienle/venv/lib/python3.12/site-packages/pytorch_lightning/callbacks/model_checkpoint.py:588: `ModelCheckpoint(monitor='val_mean_loss')` could not find the monitored key in the returned metrics: ['lr-AdamW', 'elbo_likelihood', 'elbo_likelihood_step', 'elbo', 'elbo_step', 'elbo_kl', 'elbo_kl_step', 'train_loss', 'train_loss_step', 'elbo_likelihood_epoch', 'elbo_epoch', 'elbo_kl_epoch', 'train_loss_epoch', 'epoch', 'step']. HINT: Did you call `log('val_mean_loss', value)` in the `LightningModule`?
+
+measured step 6: 1475.2 ms, allocated=13108.1 MiB, reserved=14032.0 MiB
+
+measured step 7: 1471.6 ms, allocated=13107.0 MiB, reserved=14032.0 MiB
+
+measured step 8: 1471.2 ms, allocated=13101.4 MiB, reserved=14032.0 MiB
+Operation memory trace written to /scratch/users/nkienle/njord-data/op_memory/off_r1/op_memory.json (8928 operations)
+
+measured step 9: 2657.4 ms, allocated=13104.1 MiB, reserved=14032.0 MiB
+
+measured step 10: 1471.1 ms, allocated=13098.9 MiB, reserved=14032.0 MiB
+`Trainer.fit` stopped: `max_epochs=2` reached.
+Epoch 1/1  ━━━━━━━━━━━━━━━━━━ 5/5 0:00:09 • 0:00:00 0.56it/s v_num: hkh8        
+                                                             elbo_likelihood_st…
+                                                             -15463377.000      
+                                                             elbo_step:         
+                                                             -15510310.000      
+                                                             elbo_kl_step:      
+                                                             46933.109          
+                                                             train_loss_step:   
+                                                             15468070.000       
+                                                             elbo_likelihood_ep…
+                                                             -33456820.000      
+                                                             elbo_epoch:        
+                                                             -33503690.000      
+                                                             elbo_kl_epoch:     
+                                                             46868.504          
+                                                             train_loss_epoch:  
+                                                             33461504.000       
+[1;34mwandb[0m: 
+[1;34mwandb[0m: You can sync this run to the cloud by running:
+[1;34mwandb[0m: [1mwandb sync wandb/offline-run-20261219_131324-rm6rhkh8[0m

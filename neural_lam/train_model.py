@@ -1,9 +1,10 @@
 # Standard library
 import inspect
+import csv
 import json
 import random
 import time
-from argparse import ArgumentParser, BooleanOptionalAction
+from argparse import SUPPRESS, ArgumentParser, BooleanOptionalAction
 
 # Third-party
 # for logging the model:
@@ -14,9 +15,8 @@ from lightning_fabric.utilities import seed
 from loguru import logger
 
 # Local
-from . import utils
+from . import checkpointing, utils
 from .config import load_config_and_datastores
-from .interaction_net import CHECKPOINT_GRANULARITIES
 from .last_checkpoint import LastCheckpoint
 from .models import (
     EDM,
@@ -30,7 +30,9 @@ from .models import (
     GraphFM,
 )
 from .models.flow_map import add_flow_map_args
+from .compile_layers import compile_layers
 from .phase_lengths import phase_ends
+from .profiling import StepProfiler
 from .weather_dataset import WeatherDataModule
 from .sparse_attention import INTRA_LAYER_TYPES
 from .attention_sites import SITE_CHOICES
@@ -71,11 +73,132 @@ _CKPT_LOAD_KWARGS = (
 )
 
 
+# --checkpoint_granularity (before --ckpt_policy existed) -> policy. "step"
+# was step-level checkpointing whenever it was on, which is policy "auto".
+# "layer" and "both" were applied only while step checkpointing was on
+# (multi-step phases or --grad_checkpointing); the policies apply them in
+# every training phase.
+LEGACY_GRANULARITY = {
+    "step": "auto",
+    "layer": "internal",
+    "both": "unroll+internal",
+}
+
+
+def resolve_legacy_options(args):
+    """Map the hidden older spellings onto --ckpt_policy and --deterministic.
+
+    Raises ValueError if an old and a new option are both given and
+    disagree. Changes args in place and returns it.
+    """
+    granularity = getattr(args, "checkpoint_granularity", None)
+    if granularity is not None:
+        policy = LEGACY_GRANULARITY[granularity]
+        if args.ckpt_policy not in ("auto", policy):
+            raise ValueError(
+                f"--checkpoint_granularity {granularity} (an older spelling "
+                f"of --ckpt_policy {policy}) contradicts --ckpt_policy "
+                f"{args.ckpt_policy}"
+            )
+        args.ckpt_policy = policy
+    if getattr(args, "non_deterministic", False):
+        args.deterministic = "off"
+    return args
+
+
 def _limit_batches(value):
     """--limit_*_batches for pl.Trainer: None (all), a fraction or a count"""
     if value is None:
         return None
     return int(value) if value > 1 else float(value)
+
+
+class StepMeasurements(pl.Callback):
+    def __init__(self, warmup=5):
+        self.warmup = warmup
+        self.completed = 0
+        self.csv_path = f"step-measurements-{time.time_ns()}.csv"
+
+    def on_train_batch_start(self, trainer, model, batch, batch_idx):
+        # Event counters (see checkpointing.py) restart for every update
+        checkpointing.reset_counts()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+            torch.cuda.reset_peak_memory_stats()
+        self.started = time.perf_counter()
+
+    def on_train_batch_end(
+        self, trainer, model, outputs, batch, batch_idx
+    ):
+        cuda = torch.cuda.is_available()
+        if cuda:
+            torch.cuda.synchronize()
+        elapsed = time.perf_counter() - self.started
+
+        allocated = torch.cuda.max_memory_allocated() / 2**20 if cuda else 0.0
+        reserved = torch.cuda.max_memory_reserved() / 2**20 if cuda else 0.0
+
+        self.completed += 1
+        phase = "warmup" if self.completed <= self.warmup else "measured"
+
+        print(
+            f"\n{phase} step {self.completed}: "
+            f"{elapsed * 1000:.1f} ms, "
+            f"allocated={allocated:.1f} MiB, "
+            f"reserved={reserved:.1f} MiB",
+            flush=True,
+        )
+        # Everything below runs after the timer has stopped.
+        # The columns after "checkpointing" were added for the checkpoint
+        # policy benchmark and are only appended, so older readers of this
+        # CSV are unaffected.
+        counts = checkpointing.get_counts()
+        loss = outputs.get("loss") if isinstance(outputs, dict) else outputs
+        loss = float(loss.detach()) if torch.is_tensor(loss) else ""
+        # "False", "True" (full per-layer) or "selective"
+        modes = {
+            getattr(module, "ckpt_inner", False) for module in model.modules()
+        }
+        if checkpointing.SELECTIVE in modes:
+            internal = checkpointing.SELECTIVE
+        else:
+            internal = True in modes
+        with open(self.csv_path, "a", newline="") as file:
+            csv.writer(file).writerow([
+                self.completed,
+                phase,
+                trainer.current_epoch + 1,
+                elapsed * 1000,
+                allocated,
+                reserved,
+                model.grad_checkpointing,
+                getattr(model, "ckpt_policy", "auto"),
+                internal,
+                counts["layer_calls"],
+                counts["layer_blocks"],
+                counts["unroll_blocks"],
+                loss,
+            ])
+
+    def on_train_start(self, trainer, model):
+        with open(self.csv_path, "x", newline="") as file:
+            csv.writer(file).writerow([
+                "step", "phase", "epoch", "step_ms",
+                "allocated_mib", "reserved_mib", "checkpointing",
+                "ckpt_policy", "internal_ckpt", "layer_calls",
+                "layer_blocks", "unroll_blocks", "loss",
+            ])
+
+        print(
+            f"Gradient checkpointing active: {model.grad_checkpointing}",
+            flush=True,
+        )
+        print(
+            f"Checkpoint policy: {getattr(model, 'ckpt_policy', 'auto')}",
+            flush=True,
+        )
+        print(f"Measurements CSV: {self.csv_path}", flush=True)
+
 
 
 def build_parser():
@@ -695,27 +818,117 @@ def build_parser():
         "more than one step is unrolled (default: False)",
     )
     parser.add_argument(
-        "--checkpoint_granularity",
-        choices=CHECKPOINT_GRANULARITIES,
-        default="step",
-        help="What gradient checkpointing saves, when it is on: 'step' "
-        "checkpoints each unroll step as a whole, 'layer' each graph layer "
-        "(the backward pass then holds one layer's edge tensors instead of "
-        "a whole step's), 'both' each step and within it each layer. Same "
-        "results; 'layer' and 'both' recompute more (default: step)",
+        "--ckpt_policy",
+        type=str,
+        default="auto",
+        choices=checkpointing.CKPT_POLICIES,
+        help="Where to use gradient checkpointing (trade compute for "
+        "memory). auto: as before, around each unroll step when more than one "
+        "step is unrolled (or with --grad_checkpointing); off: never; "
+        "unroll: around every unroll step; internal: around every GNN layer; "
+        "unroll+internal: both, nested; selective: per GNN layer, but keep "
+        "the matrix-multiplication results and recompute only cheap "
+        "operations (selective checkpointing); unroll+selective: step-level "
+        "plus selective layers; latent: like unroll, but each step is cut "
+        "into two checkpointed blocks at the latent variable (encoder | "
+        "decoder, GraphEFM only; meant to lower the peak below unroll's); "
+        "latent+internal and latent+selective: the same with per-layer "
+        "checkpoints nested (default: auto)",
+    )
+    parser.add_argument(
+        "--ckpt_unroll_steps",
+        type=int,
+        default=-1,
+        help="With step-level checkpointing, checkpoint only the first K "
+        "forecast steps and keep the rest in memory (faster, uses more "
+        "memory; see benchmarks/plan_unroll_steps.py to pick K for a memory "
+        "budget). -1 = all steps (default: -1)",
+    )
+    parser.add_argument(
+        "--profile_dir",
+        type=str,
+        default=None,
+        help="Profile one training update (peak memory per phase, memory "
+        "saved for backward and forward time per region) and write "
+        "profile_step.json to this folder; see neural_lam/profiling.py "
+        "(default: off)",
+    )
+    parser.add_argument(
+        "--profile_batch",
+        type=int,
+        default=3,
+        help="0-based index of the update to profile (default: 3)",
+    )
+    parser.add_argument(
+        "--no_checkpoints",
+        action="store_true",
+        help="Do not write any checkpoint file (no saved_models/ folder). "
+        "For benchmarks, where every launch would otherwise leave a "
+        "checkpoint of weights and optimizer state (about 1.7 GB at width "
+        "1024). Training itself is unchanged. Default: checkpoints are "
+        "written.",
+    )
+    parser.add_argument(
+        "--profile_snapshot",
+        action="store_true",
+        help="With --profile_dir: also write a GPU allocator snapshot "
+        "(default: False)",
+    )
+    parser.add_argument(
+        "--profile_kernels",
+        action="store_true",
+        help="With --profile_dir: also write kernels.txt, the operations of "
+        "the profiled update sorted by time (default: False)",
+    )
+    parser.add_argument(
+        "--trace_op_memory",
+        type=str,
+        default=None,
+        help="GPU only: record the allocated memory after every operation of "
+        "one training update (forward and backward) and write op_memory.json "
+        "to this folder; see neural_lam/op_memory.py and "
+        "benchmarks/op_memory_plot.py. Slows that update down "
+        "(default: off)",
+    )
+    parser.add_argument(
+        "--trace_batch",
+        type=int,
+        default=3,
+        help="0-based index of the update traced by --trace_op_memory "
+        "(default: 3)",
+    )
+    parser.add_argument(
+        "--compile_layers",
+        action="store_true",
+        help="torch.compile the computation of every GNN layer (fused "
+        "kernels; checkpoint policies keep working). See "
+        "neural_lam/compile_layers.py (default: False)",
     )
     parser.add_argument(
         "--halo_cache",
         action=BooleanOptionalAction,
         default=True,
-        help="Graph-parallel training with checkpoint granularity 'step' or "
-        "'both': keep the halo rows each checkpointed step receives in its "
-        "forward pass and reuse them when backward recomputes the step, "
+        help="Graph-parallel training with step-level checkpointing (every "
+        "--ckpt_policy except off, internal and selective): keep the halo "
+        "rows each checkpointed step block receives in its forward pass and "
+        "reuse them when backward recomputes the block, "
         "instead of exchanging them again. Same results; one halo exchange "
         "less per layer and step, at the memory of one step's received "
         "halo rows (2 to 5 %% faster at 0.25 degree, no measurable memory). "
         "No effect otherwise. --no-halo_cache exchanges again "
         "(default: %(default)s)",
+    )
+    # Older spellings, kept only so that recorded commands still run.
+    # Not shown in --help: docs and reports use --ckpt_policy and
+    # --deterministic (see resolve_legacy_options).
+    parser.add_argument(
+        "--checkpoint_granularity",
+        choices=tuple(LEGACY_GRANULARITY),
+        default=None,
+        help=SUPPRESS,
+    )
+    parser.add_argument(
+        "--non_deterministic", action="store_true", help=SUPPRESS
     )
     parser.add_argument(
         "--limit_train_batches",
@@ -1012,7 +1225,7 @@ def check_optimizer_sharding(args):
 def main(input_args=None):
     """Main function for training and evaluating models."""
     parser = build_parser()
-    args = parser.parse_args(input_args)
+    args = resolve_legacy_options(parser.parse_args(input_args))
     args.var_leads_metrics_watch = {
         int(k): v for k, v in json.loads(args.var_leads_metrics_watch).items()
     }
@@ -1024,6 +1237,29 @@ def main(input_args=None):
     assert (
         args.config_path is not None
     ), "Specify your config with --config_path"
+    # --grad_checkpointing means step-level checkpointing, which would
+    # contradict policies that exclude it
+    assert not args.grad_checkpointing or args.ckpt_policy in (
+        "auto",
+        "unroll",
+        "unroll+internal",
+        "unroll+selective",
+        "latent",
+        "latent+internal",
+        "latent+selective",
+    ), (
+        "--grad_checkpointing (checkpoint every unroll step) contradicts "
+        f"--ckpt_policy {args.ckpt_policy}"
+    )
+    assert (
+        args.ckpt_unroll_steps >= -1
+    ), "--ckpt_unroll_steps must be -1 (all) or a number of steps >= 0"
+    if args.compile_layers:
+        conflict = checkpointing.compile_conflict(
+            args.ckpt_policy, args.grad_checkpointing, args.ar_steps_train
+        )
+        if conflict:  # fail at once, not after minutes of compiling
+            raise SystemExit(f"ERROR: {conflict}")
     assert args.model in MODELS, f"Unknown model: {args.model}"
     assert args.eval in (
         None,
@@ -1118,6 +1354,10 @@ def main(input_args=None):
         statistics_datastore_boundary=statistics_datastore_boundary,
         statistics_datastore_atmosphere=statistics_datastore_atmosphere,
     )
+    # The GNN layers exist now, so the checkpoint policy can be applied to them
+    model.update_checkpointing(args.ar_steps_train)
+    if args.compile_layers:
+        print(f"torch.compile: {compile_layers(model)} GNN layers compiled")
 
     if args.eval:
         prefix = f"eval-{args.eval}-"
@@ -1209,6 +1449,28 @@ def main(input_args=None):
     # with pytorch-lightning 2.6.0 (see LastCheckpoint), hence the own class.
     last_ckpt_callback = LastCheckpoint(dirpath=f"saved_models/{run_name}")
     callbacks.append(last_ckpt_callback)
+    if args.no_checkpoints:
+        callbacks = [
+            cb
+            for cb in callbacks
+            if not isinstance(cb, pl.callbacks.ModelCheckpoint)
+        ]
+    callbacks.append(StepMeasurements(warmup=5))
+    if args.profile_dir:
+        callbacks.append(
+            StepProfiler(
+                args.profile_dir,
+                batch_idx=args.profile_batch,
+                snapshot=args.profile_snapshot,
+                kernels=args.profile_kernels,
+            )
+        )
+    if args.trace_op_memory:
+        from .op_memory import OpMemoryTracer  # pylint: disable=C0415
+
+        callbacks.append(
+            OpMemoryTracer(args.trace_op_memory, batch_idx=args.trace_batch)
+        )
     # Log the LR to the training logger, so that a mis-restored schedule after
     # a restart is visible instead of only showing up as a worse loss.
     callbacks.append(
@@ -1231,6 +1493,7 @@ def main(input_args=None):
         return pl.Trainer(
             max_epochs=max_epochs,
             deterministic=args.deterministic == "on",
+            enable_checkpointing=not args.no_checkpoints,
             strategy=strategy,
             accelerator=device_name,
             num_nodes=args.num_nodes,
@@ -1340,14 +1603,15 @@ def main(input_args=None):
     def _set_ar_steps(n_steps):
         """Set the training unroll length for a phase.
 
-        Gradient checkpointing at each unroll step is enabled whenever more
-        than one step is unrolled, since the activations kept for backward
-        otherwise scale with the unroll length (a 1-step phase that fits in
-        memory can OOM at 2 steps). ``--grad_checkpointing`` forces it on for
-        every phase, including 1-step ones.
+        With the default ``--ckpt_policy auto``, gradient checkpointing at
+        each unroll step is enabled whenever more than one step is unrolled,
+        since the activations kept for backward otherwise scale with the
+        unroll length (a 1-step phase that fits in memory can OOM at 2 steps).
+        ``--grad_checkpointing`` forces it on for every phase, including 1-step
+        ones. Other policies are applied by ``model.update_checkpointing``.
         """
         data_module.ar_steps_train = n_steps
-        model.grad_checkpointing = args.grad_checkpointing or n_steps > 1
+        model.update_checkpointing(n_steps)
 
     def _run_crps_finetune():
         """Probabilistic (CRPS) fine-tuning of graph_crps, typically from a
