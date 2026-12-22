@@ -388,6 +388,10 @@ class ARModel(pl.LightningModule):
         )
         # Value last written to the graph layers' checkpoint_layer flags
         self._layers_checkpointed = False
+        # Graph-parallel runs only: reuse the halo rows of a checkpointed
+        # step in its recomputation (see unroll_ckpt_func). On by default,
+        # as in train_model's --halo_cache. Mutable as well.
+        self.halo_cache = getattr(args, "halo_cache", True)
 
     def unroll_ckpt_func(self, func, *args):
         """Run one unroll step, optionally with gradient checkpointing.
@@ -439,6 +443,13 @@ class ARModel(pl.LightningModule):
                     module.checkpoint_layer = layers
             self._layers_checkpointed = layers
         if active and granularity != "layer":
+            # Graph-parallel runs: with halo_cache on, the recomputation of
+            # the step replays the halo rows its forward pass received
+            # instead of exchanging them again (graph_parallel.
+            # record_and_replay_halos, installed as halo_cache_wrapper).
+            wrapper = getattr(self, "halo_cache_wrapper", None)
+            if getattr(self, "halo_cache", False) and wrapper is not None:
+                func = wrapper(func)
             return torch.utils.checkpoint.checkpoint(
                 func, *args, use_reentrant=False
             )

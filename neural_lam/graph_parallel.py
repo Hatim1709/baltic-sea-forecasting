@@ -188,6 +188,100 @@ def _exchange(sends, receives, peers, group, tag):
             request.wait()
 
 
+class _HaloCache:
+    """Halo rows one checkpointed forecast step received in its forward pass.
+
+    A checkpointed step runs its forward pass twice: once in forward, and
+    again when backward recomputes it. The weights do not change in between,
+    so every halo exchange of the recomputation would receive exactly the
+    rows it received the first time. The cache keeps those rows (record) and
+    hands them back in the same order (replay), so the recomputation does not
+    communicate. Backward still runs every adjoint exchange: a replayed
+    ``_HaloExchange`` has the same backward as a communicating one.
+
+    Every rank records and replays the same sequence of its own exchanges,
+    and a replay issues no communication, so ranks cannot fall out of step.
+    """
+
+    def __init__(self):
+        self.state = "record"  # then "replay", then "spent"
+        self.halos = []
+        self.position = 0
+
+    def store(self, halo):
+        self.halos.append(halo)
+
+    def take(self, shape, dtype, device):
+        if self.position >= len(self.halos):
+            raise RuntimeError(
+                "Halo cache: the recomputation runs more halo exchanges than "
+                f"the forward pass recorded ({len(self.halos)})"
+            )
+        halo = self.halos[self.position]
+        if halo is None:
+            raise RuntimeError(
+                f"Halo cache: exchange {self.position} was already replayed"
+            )
+        if (
+            list(halo.shape) != list(shape)
+            or halo.dtype != dtype
+            or halo.device != device
+        ):
+            raise RuntimeError(
+                f"Halo cache: exchange {self.position} of the recomputation "
+                f"expects {tuple(shape)} {dtype} on {device}, the forward pass "
+                f"recorded {tuple(halo.shape)} {halo.dtype} on {halo.device}"
+            )
+        # The caller concatenates a copy; drop the cache's reference so the
+        # recomputation does not hold the step's halos at its memory peak.
+        self.halos[self.position] = None
+        self.position += 1
+        return halo
+
+
+# The cache of the checkpointed step whose forward pass or recomputation is
+# running now; None outside such a step and in a step without the cache.
+_ACTIVE_HALO_CACHE = None
+
+
+def record_and_replay_halos(step):
+    """Wrap a checkpointed step function so its recomputation reuses halos.
+
+    ``ARModel.unroll_ckpt_func`` applies this wrapper (installed as
+    ``model.halo_cache_wrapper`` by ``install_graph_parallel``) to the step
+    it hands to ``torch.utils.checkpoint`` when ``model.halo_cache`` is on.
+    The first call records the received halo rows, the second (the
+    recomputation in backward) replays them and then frees them. A further
+    call, e.g. a second backward with ``retain_graph=True``, communicates
+    again as without the cache.
+
+    Memory: the received halo rows of one step, from its forward pass until
+    its recomputation replays them one by one; at most what the step
+    receives, a small part of its activations.
+    """
+    cache = _HaloCache()
+
+    def run(*args):
+        global _ACTIVE_HALO_CACHE
+        previous = _ACTIVE_HALO_CACHE
+        state = cache.state
+        cache.position = 0
+        _ACTIVE_HALO_CACHE = cache if state != "spent" else None
+        try:
+            return step(*args)
+        finally:
+            _ACTIVE_HALO_CACHE = previous
+            if state == "record":
+                cache.state = "replay"
+            elif state == "replay":
+                # Non-reentrant checkpointing may stop the recomputation
+                # early; either way it does not run again for this backward.
+                cache.state = "spent"
+                cache.halos.clear()
+
+    return run
+
+
 class _HaloExchange(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -197,6 +291,12 @@ class _HaloExchange(torch.autograd.Function):
         ctx.peer_count = len(peers)
         ctx.owned_count = owned.shape[-2]
         ctx.peers, ctx.group, ctx.tag = peers, group, tag
+        shape = list(owned.shape)
+        shape[-2] = halo_count
+        cache = _ACTIVE_HALO_CACHE
+        if cache is not None and cache.state == "replay":
+            halo = cache.take(shape, owned.dtype, owned.device)
+            return torch.cat((owned, halo), dim=-2)
         sends = [
             owned.index_select(-2, ids).contiguous() for ids in send_indices
         ]
@@ -205,11 +305,11 @@ class _HaloExchange(torch.autograd.Function):
             for ids in recv_indices
         ]
         _exchange(sends, receives, peers, group, tag)
-        shape = list(owned.shape)
-        shape[-2] = halo_count
         halo = owned.new_empty(shape)
         for ids, received in zip(recv_indices, receives):
             halo.index_copy_(-2, ids, received)
+        if cache is not None:
+            cache.store(halo)
         return torch.cat((owned, halo), dim=-2)
 
     @staticmethod
@@ -1113,6 +1213,8 @@ def install_graph_parallel(
     adapt(model)
     if not replacements:
         raise ValueError("No supported graph layers found in the model")
+    # Used by ARModel.unroll_ckpt_func when model.halo_cache is on.
+    model.halo_cache_wrapper = record_and_replay_halos
     if mode == "owner_valid":
         mask_owned_reductions(model, owners, group)
     elif mode == "sharded":

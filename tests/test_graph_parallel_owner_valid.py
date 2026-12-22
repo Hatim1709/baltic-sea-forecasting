@@ -291,9 +291,11 @@ class _HaloCounter:
         self.gp._exchange = self._original
 
 
-def _check_graph_efm(gp, device, checkpoint, mode):
+def _check_graph_efm(gp, device, checkpoint, mode, halo_cache=False):
     """checkpoint: False, or the checkpoint granularity "step", "layer" or
-    "both". The serial reference always checkpoints whole steps."""
+    "both". The serial reference always checkpoints whole steps.
+    halo_cache: the recomputation of a checkpointed step replays the halo
+    rows of its forward pass (graph_parallel.record_and_replay_halos)."""
     torch.manual_seed(812)
     parallel, owners = original._graph_efm_fixture(device)
     parts = dist.get_world_size()
@@ -313,6 +315,7 @@ def _check_graph_efm(gp, device, checkpoint, mode):
         parallel.checkpoint_granularity = checkpoint
     original_parameters = list(parallel.parameters())
     counts = gp.install_graph_parallel(parallel, owners, mode=mode)
+    parallel.halo_cache = halo_cache
     if not counts or any(count == 0 for count in counts.values()):
         raise AssertionError(f"A GraphEFM relation was not adapted: {counts}")
     if {id(value) for value in original_parameters} != {
@@ -400,11 +403,14 @@ def _check_graph_efm(gp, device, checkpoint, mode):
             actual_loss.backward()
         # Backward runs one halo exchange per forward one; recomputing a
         # checkpointed step repeats the step's forward exchanges, while
-        # per-layer checkpointing recomputes only behind the exchange.
-        repeats = 2 if checkpoint in ("step", "both") else 1
+        # per-layer checkpointing recomputes only behind the exchange. The
+        # halo cache replays the step's received rows instead.
+        recomputes_exchanges = checkpoint in ("step", "both") and not halo_cache
+        repeats = 2 if recomputes_exchanges else 1
         if backward_halos.count != repeats * forward_halos.count:
             raise AssertionError(
-                f"Checkpoint {checkpoint}: {forward_halos.count} forward and "
+                f"Checkpoint {checkpoint}, halo cache {halo_cache}: "
+                f"{forward_halos.count} forward and "
                 f"{backward_halos.count} backward halo exchanges"
             )
         if checkpoint in ("layer", "both") and not all(
@@ -492,6 +498,10 @@ def _worker(rank, parts, rendezvous, backend):
             _check_graph_efm(gp, device, checkpoint=False, mode=mode)
             for granularity in ("step", "layer", "both"):
                 _check_graph_efm(gp, device, checkpoint=granularity, mode=mode)
+            for granularity in ("step", "both"):
+                _check_graph_efm(
+                    gp, device, checkpoint=granularity, mode=mode, halo_cache=True
+                )
     finally:
         dist.destroy_process_group()
 
