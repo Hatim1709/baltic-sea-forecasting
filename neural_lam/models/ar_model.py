@@ -14,6 +14,7 @@ import xarray as xr
 from .. import metrics, utils, vis
 from ..config import NeuralLAMConfig
 from ..datastore import BaseDatastore
+from ..loop_progress import repair_epoch_progress
 from ..loss_weighting import get_state_feature_weighting
 from ..weather_dataset import WeatherDataset
 
@@ -1454,6 +1455,11 @@ class ARModel(pl.LightningModule):
         """
         Perform any changes to state dict before loading checkpoint
         """
+        # Lightning restores its loops from this dict after this hook: epoch
+        # counters it cannot resume from would empty the first epoch (F-059)
+        repaired = repair_epoch_progress(checkpoint)
+        if repaired:
+            utils.rank_zero_print(f"[resume] {repaired}")
         loaded_state_dict = checkpoint["state_dict"]
 
         # Fix for loading older models after IneractionNet refactoring, where
