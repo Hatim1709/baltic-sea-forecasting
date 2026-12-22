@@ -166,3 +166,15 @@ def test_model_without_graph_parallel_ignores_the_flag():
     calls.clear()
     holder.unroll_ckpt_func(lambda x: x.sin(), leaf)
     assert "wrapped" not in calls
+
+
+
+def test_on_by_default_with_an_off_switch():
+    """--halo_cache is on unless --no-halo_cache is given (decided after
+    jobs 111705 and 111731: 2 to 5 % faster at 0.25 degree, same memory)."""
+    from neural_lam.train_model import build_parser
+
+    parser = build_parser()
+    assert parser.parse_args([]).halo_cache is True
+    assert parser.parse_args(["--halo_cache"]).halo_cache is True
+    assert parser.parse_args(["--no-halo_cache"]).halo_cache is False

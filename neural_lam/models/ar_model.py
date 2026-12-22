@@ -388,8 +388,9 @@ class ARModel(pl.LightningModule):
         # Value last written to the graph layers' checkpoint_layer flags
         self._layers_checkpointed = False
         # Graph-parallel runs only: reuse the halo rows of a checkpointed
-        # step in its recomputation (see unroll_ckpt_func). Mutable as well.
-        self.halo_cache = getattr(args, "halo_cache", False)
+        # step in its recomputation (see unroll_ckpt_func). On by default,
+        # as in train_model's --halo_cache. Mutable as well.
+        self.halo_cache = getattr(args, "halo_cache", True)
 
     def unroll_ckpt_func(self, func, *args):
         """Run one unroll step, optionally with gradient checkpointing.
