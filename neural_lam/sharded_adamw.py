@@ -43,6 +43,38 @@ Semantics kept from ``torch.optim.AdamW`` with ``sum_parameter_gradients``:
 or ``reduce_instance_gradients`` as well. Afterwards every ``parameter.grad``
 is ``None``: a rank never holds the summed gradient of the whole model.
 
+ZeRO stage 2 (``reduce_in_backward=True``). Stage 1 still holds every
+gradient whole on every rank until ``step``, that is through the whole
+backward pass, where the memory peak lies. With ``reduce_in_backward`` a
+hook on each parameter (``register_post_accumulate_grad_hook``) counts its
+gradient accumulations; once every member of a bucket has received its
+expected number, the bucket is reduce-scattered at once into this rank's
+slice, which is added to a per-bucket accumulator, and the whole gradients
+of the bucket are released. A rank then holds at most the accumulators
+(4/N bytes per parameter) and the gradients of the buckets still being
+filled. ``step`` reduce-scatters whatever is left and updates as stage 1.
+
+Exactness does not depend on when a bucket is reduced: the summed gradient
+is linear in the per-rank gradients, so reducing a part early and the rest
+later gives the same sum (up to the order of floating-point additions).
+Autograd sums all uses of a parameter within one backward pass before it
+accumulates, so a hook fires once per pass (non-reentrant checkpointing
+included). The expected count is 1 in the first update and afterwards the
+largest count of the previous update: 0 for a parameter that no rank used,
+so it no longer holds its bucket back. A parameter accumulated more often
+than expected (reentrant checkpointing, several backward passes before a
+step) is simply reduced again.
+
+What stage 2 requires: every rank must run the same backward graph, so
+that the hooks fire, and the reduce-scatters are issued, in the same order
+on all ranks (true for graph-parallel ranks, which run the same model on
+different rows). ``step`` checks afterwards that all ranks counted the same
+accumulations and raises otherwise; a mismatch may also hang the launch
+first. Between ``backward`` and ``step`` ``parameter.grad`` is ``None`` for
+reduced buckets: code that reads gradients there (norm logging, Lightning's
+clipping) sees nothing. ``zero_grad`` discards the accumulators as it
+discards gradients.
+
 Checkpoints. ``state_dict`` has exactly the format of ``torch.optim.AdamW``
 (whole tensors, on the CPU), independent of N: a checkpoint written with N
 ranks loads with any other N and into the replicated ``torch.optim.AdamW``,
@@ -55,6 +87,7 @@ no state returns its empty state dict without a collective.
 
 # Standard library
 from dataclasses import dataclass, field
+from functools import partial
 from typing import List, Optional
 
 # Third-party
@@ -110,6 +143,9 @@ class ShardedAdamW(torch.optim.Optimizer):
         Clip the summed gradient to this global L2 norm.
     bucket_bytes : int
         Largest bucket; each bucket is one reduce-scatter and one all-gather.
+    reduce_in_backward : bool
+        ZeRO stage 2: reduce-scatter each bucket during backward as soon as
+        its gradients are complete (see the module docstring).
     """
 
     def __init__(
@@ -126,6 +162,7 @@ class ShardedAdamW(torch.optim.Optimizer):
         gradient_scale=1.0,
         max_grad_norm=None,
         bucket_bytes=64 * 2**20,
+        reduce_in_backward=False,
     ):
         defaults = _adamw_defaults(
             lr=lr,
@@ -154,6 +191,18 @@ class ShardedAdamW(torch.optim.Optimizer):
         self._stateful = set()  # parameters with AdamW state
         self._buckets = None  # built at first use: needs the group's size
         self._consolidated = None
+        # ZeRO stage 2: counts and accumulators of the current update.
+        self.reduce_in_backward = bool(reduce_in_backward)
+        self._hooks = []
+        self._expected = [1] * len(self._parameters)
+        self._fired = [0] * len(self._parameters)  # this backward pass
+        self._observed = [0] * len(self._parameters)  # most in one pass
+        self._dirty = None  # bucket -> holds unreduced gradients
+        self._accumulators = {}  # bucket -> summed slice of this update
+        self._callback_queued = False
+        if self.reduce_in_backward:
+            for index, parameter in enumerate(self._parameters):
+                self._hook(index, parameter)
 
     # Layout -----------------------------------------------------------------
 
@@ -198,6 +247,11 @@ class ShardedAdamW(torch.optim.Optimizer):
                         _Piece(member, first - offset, first - low, last - first)
                     )
         self._buckets = buckets
+        self._bucket_of = {}
+        for number, bucket in enumerate(buckets):
+            for member, _, _ in bucket.members:
+                self._bucket_of[member] = number
+        self._dirty = [False] * len(buckets)
         return buckets
 
     def _moments(self, bucket):
@@ -229,6 +283,161 @@ class ShardedAdamW(torch.optim.Optimizer):
         else:
             dist.all_gather_into_tensor(output, shard, group=self.group)
 
+    def _reduce_bucket(self, number):
+        """Reduce-scatter the gradients of bucket ``number`` and release them.
+
+        Returns this rank's slice of the summed (unscaled) gradient. A member
+        without a gradient contributes zeros.
+        """
+        bucket = self._buckets[number]
+        parameters = self._parameters
+        pieces = []
+        for member, _, numel in bucket.members:
+            gradient = parameters[member].grad
+            pieces.append(
+                torch.zeros(numel, device=bucket.device, dtype=bucket.dtype)
+                if gradient is None
+                else gradient.detach().reshape(-1)
+            )
+        if bucket.padded > bucket.size:
+            pieces.append(
+                torch.zeros(
+                    bucket.padded - bucket.size,
+                    device=bucket.device,
+                    dtype=bucket.dtype,
+                )
+            )
+        flat = torch.cat(pieces)
+        del pieces
+        for member, _, _ in bucket.members:
+            parameters[member].grad = None
+        shard = torch.empty(bucket.shard, device=bucket.device, dtype=bucket.dtype)
+        self._reduce_scatter(shard, flat)
+        return shard
+
+    def _agree(self, values, op):
+        tensor = torch.tensor(
+            values, device=self._parameters[0].device, dtype=torch.int64
+        )
+        if self._size > 1:
+            dist.all_reduce(tensor, op=op, group=self.group)
+        return tensor.tolist()
+
+    def _reduce_all(self):
+        """Stage 1: reduce every bucket now, from the whole gradients."""
+        buckets = self._buckets
+        parameters = self._parameters
+        flags = self._agree(
+            [int(parameter.grad is not None) for parameter in parameters],
+            dist.ReduceOp.SUM,
+        )
+        flags = [bool(flag) for flag in flags]
+        gradients = {}
+        for number, bucket in enumerate(buckets):
+            if any(flags[member] for member, _, _ in bucket.members):
+                gradients[number] = self._reduce_bucket(number)
+        return flags, gradients
+
+    # Stage 2: reduction during backward -------------------------------------
+
+    def _hook(self, index, parameter):
+        if parameter.requires_grad:
+            self._hooks.append(
+                parameter.register_post_accumulate_grad_hook(
+                    partial(self._on_gradient, index)
+                )
+            )
+
+    @torch.no_grad()
+    def _on_gradient(self, index, parameter):
+        """A gradient was accumulated into parameter ``index``."""
+        buckets = self._layout()
+        if not self._callback_queued:
+            # Runs once when this backward pass ends (as DDP does).
+            torch.autograd.Variable._execution_engine.queue_callback(
+                self._end_backward
+            )
+            self._callback_queued = True
+        self._fired[index] += 1
+        number = self._bucket_of[index]
+        self._dirty[number] = True
+        if all(
+            self._fired[member] >= self._expected[member]
+            for member, _, _ in buckets[number].members
+        ):
+            self._accumulate(number)
+
+    def _accumulate(self, number):
+        shard = self._reduce_bucket(number)
+        previous = self._accumulators.get(number)
+        if previous is None:
+            self._accumulators[number] = shard
+        else:
+            previous.add_(shard)
+        self._dirty[number] = False
+
+    def _end_backward(self):
+        for index, count in enumerate(self._fired):
+            if count > self._observed[index]:
+                self._observed[index] = count
+            self._fired[index] = 0
+        self._callback_queued = False
+
+    @torch.no_grad()
+    def _finish_reduction(self):
+        """Stage 2: reduce what backward left, check the counts, learn them."""
+        buckets = self._buckets
+        count = len(self._parameters)
+        if self._callback_queued:  # step inside backward: not expected
+            self._end_backward()
+        totals = self._agree(
+            self._observed + [int(dirty) for dirty in self._dirty],
+            dist.ReduceOp.SUM,
+        )
+        largest = self._agree(
+            self._observed, dist.ReduceOp.MAX
+        )
+        differing = [
+            index
+            for index in range(count)
+            if totals[index] != largest[index] * self._size
+        ]
+        if differing:
+            raise RuntimeError(
+                "ZeRO-2 (reduce_in_backward): the ranks accumulated the "
+                f"gradients of {len(differing)} parameters (first: index "
+                f"{differing[0]}) a different number of times in one "
+                "backward pass, so their reduce-scatters did not pair up. "
+                "All ranks must run the same backward graph; use ZeRO-1."
+            )
+        for number in range(len(buckets)):
+            if totals[count + number]:
+                self._accumulate(number)
+        flags = [bool(total) for total in totals[:count]]
+        gradients = {
+            number: shard
+            for number, shard in self._accumulators.items()
+            if any(flags[member] for member, _, _ in buckets[number].members)
+        }
+        # Next update: reduce each bucket once its members have received as
+        # many accumulations as in this one.
+        self._expected = list(largest)
+        self._reset_reduction()
+        return flags, gradients
+
+    def _reset_reduction(self):
+        self._accumulators = {}
+        self._observed = [0] * len(self._parameters)
+        self._fired = [0] * len(self._parameters)
+        if self._dirty is not None:
+            self._dirty = [False] * len(self._dirty)
+
+    def zero_grad(self, set_to_none=True):
+        """Discard gradients, and with stage 2 the slices already reduced."""
+        super().zero_grad(set_to_none=set_to_none)
+        if self.reduce_in_backward:
+            self._reset_reduction()
+
     # Update -----------------------------------------------------------------
 
     @torch.no_grad()
@@ -242,48 +451,15 @@ class ShardedAdamW(torch.optim.Optimizer):
         parameters = self._parameters
         if not parameters:
             return loss
-        flags = torch.tensor(
-            [int(parameter.grad is not None) for parameter in parameters],
-            device=parameters[0].device,
-            dtype=torch.int64,
-        )
-        if self._size > 1:
-            dist.all_reduce(flags, op=dist.ReduceOp.SUM, group=self.group)
-        flags = [bool(flag) for flag in flags.tolist()]
 
         # 1. Summed gradient of this rank's slice of every bucket.
-        gradients = {}
-        for number, bucket in enumerate(buckets):
-            if not any(flags[member] for member, _, _ in bucket.members):
-                continue
-            pieces = []
-            for member, _, numel in bucket.members:
-                gradient = parameters[member].grad
-                pieces.append(
-                    torch.zeros(numel, device=bucket.device, dtype=bucket.dtype)
-                    if gradient is None
-                    else gradient.detach().reshape(-1)
-                )
-            if bucket.padded > bucket.size:
-                pieces.append(
-                    torch.zeros(
-                        bucket.padded - bucket.size,
-                        device=bucket.device,
-                        dtype=bucket.dtype,
-                    )
-                )
-            flat = torch.cat(pieces)
-            del pieces
-            for member, _, _ in bucket.members:
-                parameters[member].grad = None
-            shard = torch.empty(
-                bucket.shard, device=bucket.device, dtype=bucket.dtype
-            )
-            self._reduce_scatter(shard, flat)
-            del flat
+        if self.reduce_in_backward:
+            flags, gradients = self._finish_reduction()
+        else:
+            flags, gradients = self._reduce_all()
+        for shard in gradients.values():
             if self.gradient_scale != 1.0:
                 shard.mul_(self.gradient_scale)
-            gradients[number] = shard
 
         # 2. Clip to the global norm of the summed gradient.
         if self.max_grad_norm is not None and gradients:
@@ -387,11 +563,18 @@ class ShardedAdamW(torch.optim.Optimizer):
         super().add_param_group(param_group)
         self._check_group(self.param_groups[-1])
         if hasattr(self, "_parameters"):
-            self._parameters.extend(self.param_groups[-1]["params"])
+            first = len(self._parameters)
+            added = self.param_groups[-1]["params"]
+            self._parameters.extend(added)
             self._steps.extend(
-                torch.tensor(0.0, dtype=_get_scalar_dtype())
-                for _ in self.param_groups[-1]["params"]
+                torch.tensor(0.0, dtype=_get_scalar_dtype()) for _ in added
             )
+            self._expected.extend([1] * len(added))
+            self._fired.extend([0] * len(added))
+            self._observed.extend([0] * len(added))
+            if self.reduce_in_backward:
+                for offset, parameter in enumerate(added):
+                    self._hook(first + offset, parameter)
 
     # Checkpoints ------------------------------------------------------------
 

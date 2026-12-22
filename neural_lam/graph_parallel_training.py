@@ -20,7 +20,8 @@ Saved checkpoints keep the format of the serial model
 (``keep_serial_state_format``): a run can change its number of GPUs per
 instance, or go back to one GPU, at any saved epoch.
 
-With ``ShardedAdamW`` (``--optimizer_sharding zero1``) the optimizer sums
+With ``ShardedAdamW`` (``--optimizer_sharding zero1`` or ``zero2``) the
+optimizer sums
 the gradients itself, with a reduce-scatter over the whole launch, and
 ``GraphParallelInstances`` only sets its scale ``1/G``. Its checkpoints have
 the format of ``torch.optim.AdamW``, so they too load with any number of
