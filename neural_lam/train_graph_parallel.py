@@ -154,6 +154,10 @@ def parse_args(argv=None):
         "32-true",
     ):
         parser.error("the initial correctness path uses AdamW and float32")
+    if args.optimizer_sharding != "none":
+        # This path sums the gradients with sum_parameter_gradients;
+        # ShardedAdamW would sum them a second time.
+        parser.error("--optimizer_sharding is supported by train_model only")
     if args.n_example_pred != 0 or args.use_atmosphere_g2m:
         parser.error(
             "plotting and separate atmosphere-grid nodes are unsupported"

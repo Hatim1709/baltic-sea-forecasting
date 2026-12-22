@@ -570,6 +570,18 @@ def build_parser():
         "(default: adamw)",
     )
     parser.add_argument(
+        "--optimizer_sharding",
+        type=str,
+        default="none",
+        choices=["none", "zero1"],
+        help="zero1: split the AdamW moments over all GPUs of the launch "
+        "(ZeRO stage 1, neural_lam/sharded_adamw.py): 8/N instead of 8 "
+        "bytes per parameter on each of N GPUs, the same bytes sent as the "
+        "gradient all-reduce. Needs --graph_parallel_gpus and --optimizer "
+        "adamw; checkpoints keep the format of torch.optim.AdamW "
+        "(default: none)",
+    )
+    parser.add_argument(
         "--muon_momentum",
         type=float,
         default=0.95,
@@ -944,6 +956,31 @@ def build_parser():
     return parser
 
 
+def check_optimizer_sharding(args):
+    """Reject --optimizer_sharding where it would compute something else.
+
+    ``ShardedAdamW`` sums the gradients over all ranks itself. Under ``ddp``
+    DistributedDataParallel would already have averaged them, so it is
+    allowed with graph-parallel instances only, whose callback hands the
+    reduction to it. It splits flat AdamW state, which Muon and SOAP cannot
+    use.
+    """
+    if args.optimizer_sharding == "none":
+        return
+    if not args.graph_parallel_gpus:
+        raise ValueError(
+            "--optimizer_sharding zero1 needs --graph_parallel_gpus: under "
+            "ddp the gradients are already averaged by "
+            "DistributedDataParallel"
+        )
+    if args.optimizer != "adamw":
+        raise ValueError(
+            "--optimizer_sharding zero1 supports --optimizer adamw only"
+        )
+    if args.train_distr_crps:
+        raise ValueError("--optimizer_sharding does not support --train_distr_crps")
+
+
 @logger.catch
 def main(input_args=None):
     """Main function for training and evaluating models."""
@@ -973,6 +1010,7 @@ def main(input_args=None):
     assert not args.attention_sites or args.model == "graph_efm", (
         "--attention_sites is only implemented for --model graph_efm"
     )
+    check_optimizer_sharding(args)
 
     # Get an (actual) random run id as a unique identifier
     random_run_id = random.randint(0, 9999)
@@ -1175,7 +1213,11 @@ def main(input_args=None):
             callbacks=cbs,
             check_val_every_n_epoch=args.val_interval,
             precision=args.precision,
-            gradient_clip_val=args.grad_clip,
+            # ShardedAdamW clips the summed gradient itself; Lightning's
+            # clipping runs before the optimizer has summed it
+            gradient_clip_val=(
+                None if args.optimizer_sharding == "zero1" else args.grad_clip
+            ),
             gradient_clip_algorithm="norm",
             limit_train_batches=_limit_batches(args.limit_train_batches),
             limit_val_batches=_limit_batches(args.limit_val_batches),

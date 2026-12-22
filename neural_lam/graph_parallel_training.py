@@ -19,6 +19,12 @@ saved checkpoints stay those of the serial training command:
 Saved checkpoints keep the format of the serial model
 (``keep_serial_state_format``): a run can change its number of GPUs per
 instance, or go back to one GPU, at any saved epoch.
+
+With ``ShardedAdamW`` (``--optimizer_sharding zero1``) the optimizer sums
+the gradients itself, with a reduce-scatter over the whole launch, and
+``GraphParallelInstances`` only sets its scale ``1/G``. Its checkpoints have
+the format of ``torch.optim.AdamW``, so they too load with any number of
+GPUs.
 """
 
 # Third-party
@@ -37,6 +43,7 @@ from .graph_parallel import (
     wrap_steps_for_training,
 )
 from .partition_owners import load_owners
+from .sharded_adamw import ShardedAdamW
 
 
 class InstanceStrategy(DDPStrategy):
@@ -56,6 +63,32 @@ class GraphParallelInstances(pl.Callback):
         self.mode = mode
         self.seed = int(seed)
         self.layout = None
+        self.sharded_optimizer = False
+
+    def _configure_optimizers(self, trainer):
+        """Let a ``ShardedAdamW`` form the gradient instead of this callback.
+
+        Its reduce-scatter runs over the whole launch, as
+        ``reduce_instance_gradients`` does, with the same scale ``1/G``.
+        Lightning's clipping would run before the optimizer has summed the
+        gradients, so the optimizer clips (``max_grad_norm``) instead.
+        """
+        sharded = [
+            optimizer
+            for optimizer in trainer.optimizers
+            if isinstance(optimizer, ShardedAdamW)
+        ]
+        if sharded and len(sharded) != len(trainer.optimizers):
+            raise ValueError("ShardedAdamW cannot be mixed with optimizers")
+        if sharded and trainer.gradient_clip_val:
+            raise ValueError(
+                "With ShardedAdamW clip in the optimizer (max_grad_norm), "
+                "not with the trainer's gradient_clip_val"
+            )
+        for optimizer in sharded:
+            optimizer.group = None
+            optimizer.gradient_scale = 1.0 / self.layout.instances
+        self.sharded_optimizer = bool(sharded)
 
     def on_fit_start(self, trainer, pl_module):
         if not isinstance(trainer.strategy, InstanceStrategy):
@@ -77,8 +110,10 @@ class GraphParallelInstances(pl.Callback):
             )
         installed = getattr(pl_module, "_graph_parallel_layout", None)
         if installed is not None:
-            # A later phase of the same run: the model is installed already.
+            # A later phase of the same run: the model is installed already,
+            # but the trainer and its optimizer are new.
             self.layout = installed
+            self._configure_optimizers(trainer)
             return
         layout = create_instances(self.ranks_per_instance)
         owners = load_owners(
@@ -110,11 +145,17 @@ class GraphParallelInstances(pl.Callback):
         wrap_steps_for_training(pl_module, layout)
         pl_module._graph_parallel_layout = layout
         self.layout = layout
+        self._configure_optimizers(trainer)
         if trainer.is_global_zero:
             print(
                 f"[graph-parallel] {layout.instances} instance(s) of "
                 f"{layout.ranks_per_instance} GPU(s), mode {self.mode}, "
                 f"plan {self.plan}"
+                + (
+                    ", AdamW state split over the launch (ZeRO-1)"
+                    if self.sharded_optimizer
+                    else ""
+                )
             )
 
     def _seed(self, trainer, stream):
@@ -146,4 +187,6 @@ class GraphParallelInstances(pl.Callback):
         self._seed(trainer, 0)
 
     def on_after_backward(self, trainer, pl_module):
+        if self.sharded_optimizer:
+            return  # ShardedAdamW.step sums the gradients
         reduce_instance_gradients(pl_module, self.layout)
