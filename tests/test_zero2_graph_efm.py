@@ -55,7 +55,10 @@ def _sharded_adamw():
     return module.ShardedAdamW
 
 
-def _check(gp, device, checkpoint, mode):
+def _check(gp, device, checkpoint, mode, granularity=None, halo_cache=False):
+    """granularity, halo_cache: only on runtimes with per-layer
+    checkpointing and the halo cache (the serial reference checkpoints whole
+    steps either way)."""
     ShardedAdamW = _sharded_adamw()
     torch.manual_seed(812)
     model, owners = original._graph_efm_fixture(device)
@@ -71,10 +74,14 @@ def _check(gp, device, checkpoint, mode):
             owner_valid._real_checkpoint_method(), model
         )
     reference = copy.deepcopy(model)
+    if granularity is not None:
+        reference.checkpoint_granularity = "step"
+        model.checkpoint_granularity = granularity
     stage1_model = copy.deepcopy(model)
     stage2_model = model
     for parallel in (stage1_model, stage2_model):
         gp.install_graph_parallel(parallel, owners, mode=mode)
+        parallel.halo_cache = halo_cache
     expected = torch.optim.AdamW(reference.parameters(), lr=LR)
     stage1 = ShardedAdamW(
         stage1_model.parameters(), lr=LR, bucket_bytes=BUCKET_BYTES
@@ -140,7 +147,10 @@ def _check(gp, device, checkpoint, mode):
                 loss.backward()
             optimizer.step()
 
-        label = f"{mode} checkpoint={checkpoint} step {step}"
+        label = (
+            f"{mode} checkpoint={checkpoint} granularity={granularity} "
+            f"halo_cache={halo_cache} step {step}"
+        )
         for actual, other in zip(stage2_model.parameters(), stage1_model.parameters()):
             if not torch.equal(actual, other):
                 difference = (actual - other).abs().max().item()
@@ -168,6 +178,10 @@ def _worker(rank, parts, rendezvous, backend):
         for mode in ("owner_valid", "sharded"):
             for checkpoint in (False, True):
                 _check(gp, device, checkpoint, mode)
+            if hasattr(gp, "record_and_replay_halos"):
+                # Nested checkpointing with and without the halo cache.
+                for halo_cache in (False, True):
+                    _check(gp, device, True, mode, "both", halo_cache)
     finally:
         dist.destroy_process_group()
 
