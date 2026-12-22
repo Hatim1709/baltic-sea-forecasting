@@ -729,15 +729,16 @@ class ARModel(pl.LightningModule):
     def configure_optimizers(self):
         opt_name = getattr(self.args, "optimizer", "adamw")
         sharding = getattr(self.args, "optimizer_sharding", "none")
-        if sharding not in ("none", "zero1"):
+        if sharding not in ("none", "zero1", "zero2"):
             raise ValueError(f"Unknown --optimizer_sharding {sharding}")
-        if sharding == "zero1" and opt_name != "adamw":
+        if sharding != "none" and opt_name != "adamw":
             # Muon and SOAP act on whole matrices; the flat slices of
             # ShardedAdamW would cut them.
             raise ValueError(
-                "--optimizer_sharding zero1 supports --optimizer adamw only"
+                f"--optimizer_sharding {sharding} supports --optimizer "
+                "adamw only"
             )
-        if opt_name == "adamw" and sharding == "zero1":
+        if opt_name == "adamw" and sharding != "none":
             from ..sharded_adamw import ShardedAdamW
 
             # Same hyperparameters as the replicated AdamW below; the
@@ -749,6 +750,8 @@ class ARModel(pl.LightningModule):
                 betas=(0.9, 0.95),
                 weight_decay=0.1,
                 max_grad_norm=getattr(self.args, "grad_clip", None),
+                # zero2: reduce-scatter each bucket during backward.
+                reduce_in_backward=sharding == "zero2",
             )
         elif opt_name == "adamw":
             opt = torch.optim.AdamW(

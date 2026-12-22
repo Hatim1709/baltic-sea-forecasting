@@ -573,13 +573,14 @@ def build_parser():
         "--optimizer_sharding",
         type=str,
         default="none",
-        choices=["none", "zero1"],
+        choices=["none", "zero1", "zero2"],
         help="zero1: split the AdamW moments over all GPUs of the launch "
         "(ZeRO stage 1, neural_lam/sharded_adamw.py): 8/N instead of 8 "
         "bytes per parameter on each of N GPUs, the same bytes sent as the "
-        "gradient all-reduce. Needs --graph_parallel_gpus and --optimizer "
-        "adamw; checkpoints keep the format of torch.optim.AdamW "
-        "(default: none)",
+        "gradient all-reduce. zero2: also reduce-scatter the gradients "
+        "during backward, bucket by bucket, so no GPU holds all of them "
+        "(ZeRO stage 2). Need --graph_parallel_gpus and --optimizer adamw; "
+        "checkpoints keep the format of torch.optim.AdamW (default: none)",
     )
     parser.add_argument(
         "--muon_momentum",
@@ -969,13 +970,15 @@ def check_optimizer_sharding(args):
         return
     if not args.graph_parallel_gpus:
         raise ValueError(
-            "--optimizer_sharding zero1 needs --graph_parallel_gpus: under "
+            f"--optimizer_sharding {args.optimizer_sharding} needs "
+            "--graph_parallel_gpus: under "
             "ddp the gradients are already averaged by "
             "DistributedDataParallel"
         )
     if args.optimizer != "adamw":
         raise ValueError(
-            "--optimizer_sharding zero1 supports --optimizer adamw only"
+            f"--optimizer_sharding {args.optimizer_sharding} supports "
+            "--optimizer adamw only"
         )
     if args.train_distr_crps:
         raise ValueError("--optimizer_sharding does not support --train_distr_crps")
@@ -1216,7 +1219,7 @@ def main(input_args=None):
             # ShardedAdamW clips the summed gradient itself; Lightning's
             # clipping runs before the optimizer has summed it
             gradient_clip_val=(
-                None if args.optimizer_sharding == "zero1" else args.grad_clip
+                None if args.optimizer_sharding != "none" else args.grad_clip
             ),
             gradient_clip_algorithm="norm",
             limit_train_batches=_limit_batches(args.limit_train_batches),

@@ -243,11 +243,12 @@ def test_update_comparison_accepts_equal_updates_and_rejects_shapes():
     ],
 )
 def test_optimizer_sharding_rejects_other_reductions(arguments, message):
-    args = build_parser().parse_args(
-        ["--optimizer_sharding", "zero1"] + arguments
-    )
-    with pytest.raises(ValueError, match=message):
-        check_optimizer_sharding(args)
+    for stage in ("zero1", "zero2"):
+        args = build_parser().parse_args(
+            ["--optimizer_sharding", stage] + arguments
+        )
+        with pytest.raises(ValueError, match=message):
+            check_optimizer_sharding(args)
 
 
 def test_optimizer_sharding_builds_sharded_adamw():
@@ -267,6 +268,12 @@ def test_optimizer_sharding_builds_sharded_adamw():
     optimizer = ARModel.configure_optimizers(module)["optimizer"]
     assert isinstance(optimizer, ShardedAdamW)
     assert optimizer.max_grad_norm == 0.7
+    assert not optimizer.reduce_in_backward
+    args.optimizer_sharding = "zero2"
+    stage2 = ARModel.configure_optimizers(module)["optimizer"]
+    assert isinstance(stage2, ShardedAdamW) and stage2.reduce_in_backward
+    assert stage2.max_grad_norm == 0.7
+    args.optimizer_sharding = "zero1"
     replicated = build_parser().parse_args([])
     module.args = replicated
     plain = ARModel.configure_optimizers(module)["optimizer"]
