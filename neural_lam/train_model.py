@@ -16,6 +16,7 @@ from loguru import logger
 # Local
 from . import utils
 from .config import load_config_and_datastores
+from .interaction_net import CHECKPOINT_GRANULARITIES
 from .last_checkpoint import LastCheckpoint
 from .models import (
     EDM,
@@ -691,6 +692,16 @@ def build_parser():
         help="Force gradient checkpointing at each unroll step, also for "
         "single-step phases. It is already enabled automatically whenever "
         "more than one step is unrolled (default: False)",
+    )
+    parser.add_argument(
+        "--checkpoint_granularity",
+        choices=CHECKPOINT_GRANULARITIES,
+        default="step",
+        help="What gradient checkpointing saves, when it is on: 'step' "
+        "checkpoints each unroll step as a whole, 'layer' each graph layer "
+        "(the backward pass then holds one layer's edge tensors instead of "
+        "a whole step's), 'both' each step and within it each layer. Same "
+        "results; 'layer' and 'both' recompute more (default: step)",
     )
     parser.add_argument(
         "--limit_train_batches",

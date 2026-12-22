@@ -381,19 +381,64 @@ class ARModel(pl.LightningModule):
         self.grad_checkpointing = (
             args.grad_checkpointing or args.ar_steps_train > 1
         )
+        # Where checkpointing applies when it is on (see unroll_ckpt_func).
+        # Also mutable: benchmark runners set it after building the model.
+        self.checkpoint_granularity = getattr(
+            args, "checkpoint_granularity", "step"
+        )
+        # Value last written to the graph layers' checkpoint_layer flags
+        self._layers_checkpointed = False
 
     def unroll_ckpt_func(self, func, *args):
         """Run one unroll step, optionally with gradient checkpointing.
 
-        Checkpointing only saves memory while a graph is being built for
-        backward, so it is skipped during validation/test and under
-        torch.no_grad(), where it would only add bookkeeping overhead.
+        ``checkpoint_granularity`` says what is checkpointed while
+        ``grad_checkpointing`` is on:
+
+        "step" (default)
+            the whole step: forward keeps only the step's inputs, and
+            backward recomputes the step and holds all its intermediate
+            tensors at once.
+        "layer"
+            every graph layer (``InteractionNet``, ``PropagationNet``,
+            ``FlexibleNet``) on its own: forward keeps the inputs of each
+            layer, backward recomputes one layer at a time. The step itself
+            is not checkpointed, so the layer inputs of every step are kept.
+        "both"
+            the step, and inside its recomputation every layer: forward
+            keeps the step's inputs, backward holds the layer inputs of one
+            step plus one layer's intermediates. Each layer runs three times.
+
+        All three give the same values and gradients. Checkpointing only
+        saves memory while a graph is being built for backward, so it is
+        skipped during validation/test and under torch.no_grad(), where it
+        would only add bookkeeping overhead.
         """
-        if (
+        # Self-contained (no module names, no other methods): the
+        # graph-parallel tests compile this method from source alone.
+        # getattr: models built without ARModel.__init__ keep "step".
+        granularity = getattr(self, "checkpoint_granularity", "step")
+        if granularity not in ("step", "layer", "both"):
+            raise ValueError(
+                "checkpoint_granularity must be 'step', 'layer' or 'both', "
+                f"not {granularity!r}"
+            )
+        active = (
             self.grad_checkpointing
             and self.training
             and torch.is_grad_enabled()
-        ):
+        )
+        layers = active and granularity != "step"
+        if layers != getattr(self, "_layers_checkpointed", False):
+            # The graph layers (InteractionNet, PropagationNet, FlexibleNet)
+            # declare checkpoint_layer; see interaction_net.run_graph_layer.
+            # The graph-parallel runtime keeps the layer objects when it
+            # wraps them, so the flag set here stays with them.
+            for module in self.modules():
+                if hasattr(type(module), "checkpoint_layer"):
+                    module.checkpoint_layer = layers
+            self._layers_checkpointed = layers
+        if active and granularity != "layer":
             return torch.utils.checkpoint.checkpoint(
                 func, *args, use_reentrant=False
             )
@@ -753,9 +798,13 @@ class ARModel(pl.LightningModule):
             )
         elif opt_name == "adamw":
             opt = torch.optim.AdamW(
-                self.parameters(), lr=self.args.lr, betas=(0.9, 0.95), weight_decay=0.1
+                self.parameters(),
+                lr=self.args.lr,
+                betas=(0.9, 0.95),
+                weight_decay=0.1,
             )
         elif opt_name in ("muon", "muon_flat"):
+            # Local
             from ..optim import MuonAuxAdam
 
             muon_params, conv_muon_params, adamw_params = (
@@ -773,6 +822,7 @@ class ARModel(pl.LightningModule):
                 betas=(0.9, 0.95),
             )
         elif opt_name == "soap":
+            # Local
             from ..optim import SOAP
 
             # SOAP preconditions parameters of any rank, so unlike Muon it
@@ -785,6 +835,7 @@ class ARModel(pl.LightningModule):
                 precondition_frequency=self.args.soap_precondition_frequency,
             )
         elif opt_name == "soap_muon":
+            # Local
             from ..optim import SoapMuon
 
             muon_params, _, other_params = self._split_params_for_muon(
@@ -1401,8 +1452,7 @@ class ARModel(pl.LightningModule):
             )
             os.makedirs(pdf_loss_maps_dir, exist_ok=True)
             for t_i, fig in zip(self.args.val_steps_to_log, pdf_loss_map_figs):
-                fig.savefig(os.path.join(
-                    pdf_loss_maps_dir, f"loss_t{t_i}.pdf"))
+                fig.savefig(os.path.join(pdf_loss_maps_dir, f"loss_t{t_i}.pdf"))
             # save mean spatial loss as .pt file also
             torch.save(
                 mean_spatial_loss.cpu(),
@@ -1507,8 +1557,7 @@ class ARModel(pl.LightningModule):
         else:
             opt = self.configure_optimizers()
             if isinstance(opt, dict):
-                checkpoint["optimizer_states"] = [
-                    opt["optimizer"].state_dict()]
+                checkpoint["optimizer_states"] = [opt["optimizer"].state_dict()]
                 lr_cfg = opt.get("lr_scheduler")
                 if lr_cfg is not None:
                     sched = (
