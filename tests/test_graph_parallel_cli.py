@@ -10,6 +10,7 @@ import pytest
 import torch
 
 # First-party
+from neural_lam import train_graph_parallel
 from neural_lam.train_graph_parallel import (
     _compare_gradient,
     _compare_update,
@@ -17,6 +18,7 @@ from neural_lam.train_graph_parallel import (
     _launch_geometry,
     _rng_state,
     _set_rng_state,
+    _step_loss,
     main,
     parse_args,
 )
@@ -64,6 +66,8 @@ def test_bridge_defaults_preserve_legacy_parser_defaults():
         ["--optimizer_sharding", "zero1"],
         ["--model", "graph_fm"],
         ["--use_atmosphere_g2m"],
+        ["--compile_layers"],
+        ["--checkpoint_granularity", "layer", "--ckpt_policy", "selective"],
     ],
 )
 def test_reject_unsupported_or_empty_runs(arguments):
@@ -313,3 +317,71 @@ def test_instances_hand_the_reduction_to_sharded_adamw():
         SimpleNamespace(optimizers=[other], gradient_clip_val=None)
     )
     assert not callback.sharded_optimizer
+
+
+def test_older_checkpoint_spelling_maps_onto_the_policy():
+    args = parse_args(BASE_ARGS + ["--checkpoint_granularity", "layer"])
+    assert args.ckpt_policy == "internal"
+
+
+def test_model_is_built_with_its_checkpoint_policy(monkeypatch):
+    """The runner has to apply --ckpt_policy itself: the constructor of
+    ARModel cannot, because its layers do not exist yet."""
+    applied = []
+
+    class Model:
+        def __init__(self, args, **_kwargs):
+            self.args = args
+
+        def update_checkpointing(self, ar_steps_train):
+            applied.append((self.args.ckpt_policy, ar_steps_train))
+
+    class Module:
+        train_dataset, val_dataset = [0], [0]
+
+        def __init__(self, **_kwargs):
+            pass
+
+        def setup(self, stage):
+            pass
+
+    datastore = SimpleNamespace(root_path="root")
+    config = SimpleNamespace(training=SimpleNamespace())
+    monkeypatch.setattr(
+        train_graph_parallel,
+        "load_config_and_datastores",
+        lambda **_kwargs: (config, datastore, *[None] * 5),
+    )
+    monkeypatch.setattr(train_graph_parallel, "WeatherDataModule", Module)
+    monkeypatch.setattr(train_graph_parallel, "GraphEFM", Model)
+    args = parse_args(BASE_ARGS + ["--ckpt_policy", "latent+internal"])
+    train_graph_parallel._build_data_and_model(args)
+    assert applied == [("latent+internal", 1)]
+
+
+@pytest.mark.parametrize("latent", [False, True])
+def test_step_loss_captures_the_predictions_of_every_policy(latent):
+    class Model:
+        ckpt_latent = latent
+
+        def step_checkpoint_active(self, step=None):
+            return True
+
+        def compute_step_loss(self):
+            return 1.0, 2.0, torch.ones(2), torch.zeros(2)
+
+        def compute_step_loss_latent_split(self):
+            return 1.0, 2.0, torch.full((2,), 3.0), torch.zeros(2)
+
+        def training_step(self, batch):
+            if self.ckpt_latent:
+                return self.compute_step_loss_latent_split()[0]
+            return self.compute_step_loss()[0]
+
+    model = Model()
+    loss, predictions = _step_loss(model, None, capture_predictions=True)
+    assert loss == 1.0 and len(predictions) == 1
+    assert predictions[0][0][0] == (3.0 if latent else 1.0)
+    # The wrapper is gone again
+    _step_loss(model, None, capture_predictions=True)
+    assert len(predictions) == 1
