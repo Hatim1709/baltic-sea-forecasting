@@ -110,9 +110,11 @@ def _run(model, func_name, inputs, seed=7):
     loss = -like.mean() + (0.0 if kl is None else kl.mean())
     loss = loss + (mean**2).mean()
     loss.backward()
-    grads = torch.cat(
-        [p.grad.flatten() for p in model.parameters() if p.grad is not None]
-    )
+    grads = {
+        name: p.grad.clone()
+        for name, p in model.named_parameters()
+        if p.grad is not None
+    }
     return (like, kl, mean, std), grads, checkpointing.get_counts()
 
 
@@ -127,10 +129,14 @@ def test_latent_split_matches_uncut_step(policy):
     for a, b in zip(ref_out, out):
         if a is not None:
             assert torch.allclose(a, b, rtol=1e-4, atol=1e-6)
-    assert grads.shape == ref_grads.shape
-    assert torch.allclose(grads, ref_grads, rtol=1e-3, atol=1e-6), (
-        grads - ref_grads
-    ).abs().max()
+    # Per tensor, not per entry: the split embeds the previous state in a second
+    # block, so float32 gradients add up in another order. Entries far below
+    # the size of their tensor differ by more than a fixed tolerance then (the
+    # two paths agree to 1e-14 in float64).
+    assert grads.keys() == ref_grads.keys()
+    for name, ref in ref_grads.items():
+        error = (grads[name] - ref).norm() / ref.norm().clamp_min(1e-12)
+        assert error < 1e-4, f"{name}: relative error {error}"
     # Two step-level blocks per step: encoder and decoder
     assert counts["unroll_blocks"] == 2
 
