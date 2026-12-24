@@ -82,7 +82,7 @@ def test_stage_seeds_are_distinct():
 
 
 def all_followup_stages():
-    for study in ("nondet", "q025"):
+    for study in ("nondet", "q025", "nondet_fixed", "q025_fixed"):
         for name, stage in design.stages_of(study).items():
             yield study, name, stage
 
@@ -132,6 +132,32 @@ def test_final_study_covers_every_policy_and_all_compile_options():
     for variant in design.stages_of("q025")["t1_q"]["variants"]:
         if variant.endswith("+compile"):
             assert runner.parse_variant(variant)["base"] not in COMPILE_BLOCKED
+
+
+def test_repeated_studies_add_only_compiled_variants():
+    for study in ("nondet", "q025"):
+        old = design.stages_of(study).values()
+        new = design.stages_of(f"{study}_fixed").values()
+        for before, after in zip(old, new):
+            assert after["steps"] == before["steps"]
+            count = len(before["variants"])
+            assert after["variants"][:count] == before["variants"]
+            added = after["variants"][count:]
+            assert {
+                "unroll+internal+compile", "latent+internal+compile"
+            } <= set(added)
+            for variant in added:
+                assert variant.endswith("+compile")
+                assert "selective" not in variant
+                assert variant[: -len("+compile")] in after["variants"]
+
+
+def test_first_run_design_hashes_are_unchanged():
+    root = Path(__file__).parents[1] / "benchmarks/results"
+    for study, launches in (("nondet", 8), ("q025", 3)):
+        path = root / "piora_2026-12-21_final" / study / "pareto_design.json"
+        recorded = json.loads(path.read_text("utf-8"))["sha256"]
+        assert design.design(launches, study)["sha256"] == recorded
 
 
 def test_stage_names_and_seeds_are_unique_over_all_studies():

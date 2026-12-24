@@ -204,6 +204,38 @@ STAGES_Q025 = {
     },
 }
 
+# Repeat of both follow-up studies (2026-12-24). In the first run every compiled
+# variant with checkpointing failed (127 launches, CheckpointError); since the
+# fix (POLICIES.md, --compile_layers) they work, and so do the nested policies.
+# The whole studies are repeated, not only the failed launches: the fix also
+# changes how off+compile runs, and compiled and eager variants are only
+# compared inside one session. Same settings; new are the compiled nested
+# policies and, in t2_qf, off and internal compiled.
+COMPILED_NESTED = compiled(["unroll+internal", "latent+internal"])
+
+
+def repeated(stage, seed, more=()):
+    return {
+        **stage,
+        "seed": seed,
+        "variants": stage["variants"] + list(more) + COMPILED_NESTED,
+        "purpose": "repeat with working compiled checkpointing: "
+        + stage["purpose"],
+    }
+
+
+STAGES_NONDET_FIXED = {
+    "t6_ndf": repeated(STAGES_NONDET["t6_nd"], 20261221),
+    "t2_ndf": repeated(STAGES_NONDET["t2_nd"], 20261222),
+    "t1_ndf": repeated(STAGES_NONDET["t1_nd"], 20261223),
+}
+STAGES_Q025_FIXED = {
+    "t1_qf": repeated(STAGES_Q025["t1_q"], 20261224),
+    "t2_qf": repeated(
+        STAGES_Q025["t2_q"], 20261225, compiled(["off", "internal"])
+    ),
+}
+
 STUDIES = {
     "pareto": {
         "stages": STAGES,
@@ -227,6 +259,11 @@ STUDIES = {
         "timeout": 2400,
     },
 }
+STUDIES["nondet_fixed"] = {
+    **STUDIES["nondet"],
+    "stages": STAGES_NONDET_FIXED,
+}
+STUDIES["q025_fixed"] = {**STUDIES["q025"], "stages": STAGES_Q025_FIXED}
 
 
 def stages_of(study="pareto"):
