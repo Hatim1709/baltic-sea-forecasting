@@ -24,17 +24,27 @@ on top of the pinned commit `288164d`.
 
 ## Open
 
-- [ ] Run the follow-up studies (`STUDY=nondet`, `STUDY=q025` of
-      `piora_pareto.sbatch`, `PARETO.md`): deterministic mode off, latent
-      policies on the A100, and 0.25 degree. Scripts ready 2026-12-18, not run.
+- [x] Follow-up studies run on Piora (A100, 20 to 21 December):
+      `results/piora_2026-12-21_final/` (`nondet`: 432 launches, 320 completed;
+      `q025`: 63 launches, 48 completed). Design hashes match the committed
+      design; 40 points recomputed from the raw CSVs agree with the collected
+      table. All missing results are compile + checkpointing (below).
       `tests/test_latent_split.py` still needs a machine with torch.
-- [ ] `--compile_layers` with checkpointing: works for `off`, `unroll`,
-      `internal`, `latent`; broken for nested (`CheckpointError`) and selective
-      policies (compiler backend error, traceback not read yet); refused at
-      start-up. Candidate repair, untested: compile the function that calls
-      `checkpoint` instead of checkpointing a compiled function, as PyTorch
-      supports it; the event counters of the audit would need care. Also:
-      compile numbers only against eager in the same determinism mode.
+- [ ] `--compile_layers` with checkpointing: FAILED on the A100 (torch 2.6) for
+      every checkpointing policy including `unroll` and `internal`
+      (`CheckpointError`, different number of saved tensors, 127 launches);
+      only `off+compile` works. Passed on the student cluster (torch 2.8) for
+      `unroll`, `internal`, `latent`. Not pursued (no time); the report should
+      state it as a limitation. A candidate repair (compile the function that
+      calls `checkpoint`) is untested, and the start-up guard still allows the
+      plain combinations.
+- [ ] Small follow-ups from the final study: the "Failed, no result" line of
+      `nondet/plots/pareto.png` overlaps the panels (wrap it); three points
+      miss the 5% precision target (T=1 `latent`, T=1 `unroll+selective`, T=2
+      `latent+selective`); drift of up to 13% between first and second half
+      of the launches for some points (`collect_report.txt`), probably other
+      jobs on the node; the smoke test of `f13adce` was not used (the job ran
+      with `1527d0d` before it existed).
 - [ ] Roofline: the measured backward (143 ms) is below the computed bound
       (337 ms), and backward is 4x faster than forward; check with a GPU
       operation profile (`KERNELS_ONLY=1`) and deterministic mode off.
@@ -47,9 +57,8 @@ on top of the pinned commit `288164d`.
 
 ## Next, in order (2026-12-16)
 
-1. Piora jobs (Hatim): `STUDY=nondet` (deterministic mode off, latent
-   policies, 8 launches) and `STUDY=q025` (0.25 degree, T=1 first); see
-   `PARETO.md`.
+1. Single-GPU data is complete (see "Open"): next the report figure from
+   `results/piora_2026-12-21_final/*/collected/pareto_points.csv`.
 2. Multi-GPU (graph-parallel code on `global-model`, PR #2 and later):
    - Merging `global-model` into `nils` conflicts only in `train_model.py`
      (trial merge, 2026-12-15); `graph_efm.py` merges, but the latent split
@@ -66,7 +75,8 @@ on top of the pinned commit `288164d`.
      record per-GPU peak memory and halo sizes. At 0.25 degree one step's
      activations are probably about 16x larger (extrapolation), so even
      `internal` cannot fit it on one 80 GB GPU; sharding is what makes it fit.
-3. 0.25 degree: `STUDY=q025` stage `t1_q` answers whether one step fits.
+3. 0.25 degree: answered by the final study: one step fits on an A100 for
+   every policy (`off` 32.9 GiB), `off` also fits at T=2 (61.5 GiB).
 4. Report: Pareto plot (`pareto_plot.py`), `POLICIES.md` as the base for the
    policy section, `LAST_STEP.md` for the last-step argument.
 
