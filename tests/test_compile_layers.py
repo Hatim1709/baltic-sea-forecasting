@@ -12,6 +12,7 @@ import torch
 # First-party
 from neural_lam import checkpointing, utils
 from neural_lam.compile_layers import compile_layers
+from neural_lam.interaction_net import InteractionNet
 
 sys.path.insert(0, os.path.dirname(__file__))
 # Third-party
@@ -101,4 +102,63 @@ def test_stack_under_step_checkpoint_matches_eager_and_all_layers_compile():
     # 10 layers exceed dynamo's default limit of 8 graphs per function
     assert torch._dynamo.config.cache_size_limit >= 10
     for new, ref in zip(run(), reference):
+        torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+
+
+@pytest.fixture
+def one_process_group(tmp_path):
+    torch.distributed.init_process_group(
+        "gloo", init_method=f"file://{tmp_path}/store", rank=0, world_size=1
+    )
+    yield
+    torch.distributed.destroy_process_group()
+
+
+class _Step(torch.nn.Module):
+    """A forecast step: one layer, optionally as a checkpointed block"""
+
+    def __init__(self, layer, checkpointed):
+        super().__init__()
+        self.layer = layer
+        self.checkpointed = checkpointed
+
+    def forward(self, *inputs):
+        if not self.checkpointed:
+            return self.layer(*inputs)
+        return torch.utils.checkpoint.checkpoint(
+            self.layer, *inputs, use_reentrant=False
+        )
+
+
+@pytest.mark.parametrize("step", [False, True])
+@pytest.mark.parametrize("inner", [False, True])
+def test_compiled_checkpoints_work_inside_ddp(one_process_group, inner, step):
+    """
+    In DDP's forward pass torch.compile splits graphs at gradient buckets, in
+    the recomputation it does not (CheckpointError in every compiled
+    checkpointing run of Lightning's ddp strategy). Needs a layer larger than
+    one bucket, and no code generation (aot_eager).
+    """
+    edge_index = _same_level_edges()
+    width = 256
+    inputs = [
+        _rand(BATCH, n, width, seed=i)
+        for i, n in enumerate((NUM_NODES, NUM_NODES, edge_index.shape[1]))
+    ]
+
+    def gradients(compiled):
+        torch.manual_seed(0)
+        layer = InteractionNet(edge_index, width).double()
+        assert sum(p.numel() * 8 for p in layer.parameters()) > 2 * 2**20
+        layer.ckpt_inner = inner
+        if compiled:
+            compile_layers(layer, backend="aot_eager")
+        ddp = torch.nn.parallel.DistributedDataParallel(
+            _Step(layer, step), bucket_cap_mb=1
+        )
+        out = ddp(*[x.clone().requires_grad_() for x in inputs])
+        sum((o**2).sum() for o in out).backward()
+        return [p.grad.clone() for p in layer.parameters()]
+
+    for new, ref in zip(gradients(True), gradients(False)):
         torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)

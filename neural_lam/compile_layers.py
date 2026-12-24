@@ -11,6 +11,14 @@ Only the numerical body of each layer (``_forward_impl``) is compiled. The
 checkpoint blocks and the event counters in ``forward``/``_run_layer`` stay in
 ordinary Python, so all checkpoint policies and their audits keep working.
 The mathematical result is unchanged.
+
+Inside the forward pass of DistributedDataParallel (Lightning's "ddp" strategy
+uses it on one GPU too), torch.compile by default splits a graph at DDP's
+gradient buckets. The recomputation of a checkpoint runs in backward, outside
+that forward pass, and is not split. The two then save different numbers of
+tensors, and backward stops with a CheckpointError. ``compile_layers``
+therefore switches the splitting off. Gradients stay the same; a layer hands
+all of its gradients to DDP at once instead of bucket by bucket.
 """
 
 # Third-party
@@ -33,6 +41,7 @@ def compile_layers(root, enabled=True, **compile_kwargs):
     if enabled:
         total = sum(1 for m in root.modules() if hasattr(m, "ckpt_inner"))
         dynamo_config = torch._dynamo.config
+        dynamo_config.optimize_ddp = False  # see the module docstring
         for name in ("cache_size_limit", "accumulated_cache_size_limit"):
             if hasattr(dynamo_config, name):
                 setattr(
