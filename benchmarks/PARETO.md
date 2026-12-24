@@ -177,6 +177,16 @@ Not drawn yet: the roofline panel with the measured ceilings and bounds
   torch dispatch counter and the microbenchmarks (their `--selftest` is for
   the first quick run), and any real GPU launch of the new variants.
 
+## Results of the final study (Piora, 20 to 21 December 2026)
+
+In `results/piora_2026-12-21_final/` (README with plots, tables and the problems
+met). 432 + 63 launches, 368 completed; every variant is present with all its
+launches; the design hashes equal the committed ones. All 127 failed launches
+are `--compile_layers` with a checkpointing policy (`CheckpointError`); only
+`off+compile` works, so the plot has no compiled checkpointing point. Spot
+check: 40 points recomputed from the raw step CSVs match `pareto_points.csv`.
+Open points (plot layout, precision, drift) are in `ROADMAP.md`.
+
 ## Final study (2026-12-19): non-deterministic, all policies, compile, 0.25 degree
 
 The first study ran with deterministic algorithms forced on (about 4x slower

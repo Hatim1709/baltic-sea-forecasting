@@ -1,0 +1,22 @@
+steps,variant,role,launches,time_ms,time_ci_low,time_ci_high,mem_gib,mem_ci_low,mem_ci_high
+1,internal,frontier,3,830.0,820.0,838.1,20.788,20.786,20.789
+1,internal+compile,"failed, no result",0.0,,,,,,
+1,latent,dominated,3,933.5,926.0,948.3,28.713,28.713,28.713
+1,latent+compile,"failed, no result",0.0,,,,,,
+1,latent+internal,frontier,3,1111.0,1094.3,1132.7,19.706,19.706,19.706
+1,off,dominated,3,662.0,657.7,664.5,32.914,32.914,32.914
+1,off+compile,frontier,3,491.1,486.9,497.5,27.963,27.963,27.963
+1,selective,dominated,3,844.0,839.0,850.7,26.109,26.109,26.109
+1,unroll,dominated,3,882.3,877.9,885.4,32.83,32.83,32.83
+1,unroll+compile,"failed, no result",0.0,,,,,,
+1,unroll+internal,dominated,3,1075.7,1067.0,1085.4,20.927,20.927,20.927
+2,internal,frontier,3,1671.7,1652.9,1686.9,30.607,30.606,30.609
+2,latent,frontier,3,1823.6,1810.8,1847.8,29.021,29.021,29.021
+2,latent+compile,"failed, no result",0.0,,,,,,
+2,latent+internal,frontier,3,2217.5,2172.9,2290.1,20.069,20.069,20.069
+2,latent@k1,dominated,3,1567.3,1559.7,1577.7,33.361,33.361,33.361
+2,off,frontier,3,1307.1,1298.1,1317.3,61.53,61.53,61.53
+2,unroll,dominated,3,1723.5,1720.2,1726.9,33.14,33.14,33.14
+2,unroll+compile,"failed, no result",0.0,,,,,,
+2,unroll+internal,frontier,3,2088.5,2067.5,2099.3,21.284,21.284,21.284
+2,unroll@k1,frontier,3,1533.1,1528.7,1541.7,33.351,33.351,33.351

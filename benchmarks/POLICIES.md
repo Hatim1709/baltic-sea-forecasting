@@ -151,6 +151,21 @@ compiled run is not; without determinism `unroll` is 0.63x (809 to 509 ms).
 Compare eager and compiled only in the same mode. On the A100, `off+compile`
 (T=6, deterministic, torch 2.6) was 0.934x time, 0.90x memory.
 
+**Final A100 study (Piora, torch 2.6.0, 20 to 21 December, non-deterministic;
+`results/piora_2026-12-21_final/`):** `off+compile` works and is the fastest
+variant at every T (0.78 to 0.82x the time of `off`, about 10% less memory). Every
+combination of `--compile_layers` with a checkpointing policy FAILED on that
+machine, including the plain ones (`unroll`, `unroll@k`, `internal`, `latent`,
+`latent@k`): `CheckpointError`, "a different number of tensors was saved during
+the original forward and recomputation", in all 127 launches (112 at 1 degree,
+15 at 0.25 degree). The student-cluster check above (torch 2.8) had passed
+those plain combinations, so **compile plus checkpointing is only usable with
+`off`; for the other policies it is not working** on the machine of the final
+study. The difference between the two machines (torch 2.6 vs 2.8) is a
+possible reason, not tested. The start-up guard (`compile_conflict`) still
+allows the plain combinations; it was not changed. No compiled checkpointing
+point exists in the final Pareto plot.
+
 ## Which one to use
 
 | situation | use |

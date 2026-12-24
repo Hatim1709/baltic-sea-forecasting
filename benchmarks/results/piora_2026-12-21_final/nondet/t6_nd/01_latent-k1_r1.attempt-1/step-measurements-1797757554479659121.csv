@@ -1,0 +1,6 @@
+step,phase,epoch,step_ms,allocated_mib,reserved_mib,checkpointing,ckpt_policy,internal_ckpt,layer_calls,layer_blocks,unroll_blocks,loss
+1,warmup,1,1387.954659992829,20009.93310546875,23070.0,True,latent+internal,True,144,96,2,378349472.0
+2,warmup,1,1079.4290469493717,20179.1435546875,23078.0,True,latent+internal,True,144,96,2,359853888.0
+3,warmup,1,1250.5746469832957,20179.1435546875,23078.0,True,latent+internal,True,144,96,2,261796272.0
+4,warmup,1,1077.7716520242393,20179.1435546875,23078.0,True,latent+internal,True,144,96,2,97291664.0
+5,warmup,1,1073.2582511845976,20179.1435546875,23078.0,True,latent+internal,True,144,96,2,122549984.0
