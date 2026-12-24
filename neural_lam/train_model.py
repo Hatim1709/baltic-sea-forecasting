@@ -1267,7 +1267,10 @@ def main(input_args=None):
     ), "--ckpt_unroll_steps must be -1 (all) or a number of steps >= 0"
     if args.compile_layers:
         conflict = checkpointing.compile_conflict(
-            args.ckpt_policy, args.grad_checkpointing, args.ar_steps_train
+            args.ckpt_policy,
+            args.grad_checkpointing,
+            args.ar_steps_train,
+            graph_parallel=bool(args.graph_parallel_gpus),
         )
         if conflict:  # fail at once, not after minutes of compiling
             raise SystemExit(f"ERROR: {conflict}")

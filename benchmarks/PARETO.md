@@ -316,25 +316,30 @@ compared a follow-up study against the design of the first one, so its
 
 ## Repeat with working compiled checkpointing (2026-12-24)
 
-`STUDY=nondet_fixed` (8 launches per variant, 60 variants, 480 launches) and
-`STUDY=q025_fixed` (3 launches, 27 variants, 81 launches) repeat the final study
+`STUDY=nondet_fixed` (8 launches per variant, 54 variants, 432 launches) and
+`STUDY=q025_fixed` (3 launches, 23 variants, 69 launches) repeat the final study
 with the fix of `--compile_layers` (`POLICIES.md`). Everything is repeated, not
 only the 127 failed launches: the fix also changes how `off+compile` runs, and
 compiled variants are only compared with eager ones of the same session. Added
-are compiled `unroll+internal` and `latent+internal` at every T, and `off` and
-`internal` compiled at T=2 of the 0.25 degree study. The `selective` policies stay
-eager. Each stage runs as its own job with its own `WORKDIR` and `OUT`.
+are only `off` and `internal` compiled at T=2 of the 0.25 degree study. The
+`selective` and the nested policies stay eager. Each stage runs as its own job with its own `WORKDIR` and `OUT`.
 
 Expected, written before the first launch:
 
 - all launches complete, apart from out-of-memory results;
 - every compiled variant is faster than its eager twin (time ratio 0.75 to 0.88)
   and needs 5 to 15 % less memory;
-- compiled `latent+internal` becomes the lowest-memory point at every T;
 - eager variants reproduce the first run within 3 % in time and 0.1 GiB.
 
 Rule: a compiled variant replaces its eager twin in the recommendation if the 95 %
 interval of its time is below that of the twin and its peak memory is not higher.
+
+Changed after the smoke test, before the first launch of the study: the design
+also had compiled `unroll+internal` and `latent+internal`, with the expectation
+that `latent+internal` becomes the lowest-memory point at every T. The smoke test
+showed that their memory grows with every update on one GPU (T=2: 44 GiB instead of
+9; T=6: out of memory in the 5th update), so they were removed and are refused
+there again (`POLICIES.md`).
 
 ## Disk space and what is stored (2026-12-21)
 

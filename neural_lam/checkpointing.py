@@ -130,19 +130,26 @@ def policy_flags(policy, force_unroll, ar_steps_train):
 
 
 # --compile_layers does not work with every checkpoint policy.
-#   works:   off, unroll, internal, latent, unroll+internal, latent+internal
-#            (torch 2.6, A100, 2026-12-24). The CheckpointError that
-#            checkpointed policies gave under DistributedDataParallel came from
-#            torch.compile's graph splitting, see compile_layers.py. The nested
-#            ones also failed with torch 2.8 (2026-12-18); not repeated there
-#            with the splitting switched off.
+#   works:   off, unroll, internal, latent (torch 2.6, A100, 2026-12-24).
+#            The CheckpointError that checkpointed policies gave under
+#            DistributedDataParallel came from torch.compile's graph
+#            splitting, see compile_layers.py.
+#   only with --graph_parallel_gpus: unroll+internal, latent+internal. On one
+#            GPU every update keeps memory (10 GiB per update at 0.25 degree,
+#            width 256) until the run is out of memory; also without DDP,
+#            without the inductor backend and in FP32, and a garbage collection
+#            does not free it (Piora jobs 113274, 113353). In graph-parallel
+#            training on 4 GPUs the peak is constant over 25 updates. The cause
+#            is not known.
 #   refused: every selective policy. The compiler backend failed with torch
 #            2.8; with torch 2.6 training runs, but no sign of compiled
 #            kernels was seen. Neither is analysed.
 COMPILE_NESTED_OVERRIDE = "NJORD_ALLOW_COMPILE_NESTED"
 
 
-def compile_conflict(policy, force_unroll=False, ar_steps_train=1):
+def compile_conflict(
+    policy, force_unroll=False, ar_steps_train=1, graph_parallel=False
+):
     """
     Message (reason and fix) if --compile_layers is known not to work with
     this policy, else None. Setting NJORD_ALLOW_COMPILE_NESTED=1 switches the
@@ -151,16 +158,25 @@ def compile_conflict(policy, force_unroll=False, ar_steps_train=1):
     _, internal = policy_flags(policy, force_unroll, ar_steps_train)
     if os.environ.get(COMPILE_NESTED_OVERRIDE):
         return None
-    if internal != SELECTIVE:
+    if internal == SELECTIVE:
+        why = (
+            "selective checkpointing (SAC) and compiled layers: the compiler "
+            "backend fails (measured with torch 2.8)"
+        )
+    elif policy in ("unroll+internal", "latent+internal") and (
+        not graph_parallel
+    ):
+        why = (
+            "nested checkpoints and compiled layers: without "
+            "--graph_parallel_gpus every update keeps memory until the GPU is "
+            "full (measured with torch 2.6)"
+        )
+    else:
         return None
-    why = (
-        "selective checkpointing (SAC) and compiled layers: the compiler "
-        "backend fails (measured with torch 2.8)"
-    )
     return (
         f"--compile_layers does not work with --ckpt_policy {policy}: {why}. "
-        "Fix: drop --compile_layers for this policy, or use one without "
-        "'selective', which work with it. To test it anyway set "
+        "Fix: drop --compile_layers for this policy, or use unroll, internal "
+        "or latent, which work with it. To test it anyway set "
         f"{COMPILE_NESTED_OVERRIDE}=1."
     )
 

@@ -667,13 +667,18 @@ def test_nested_selective_keeps_matmul_outputs_of_every_step():
     assert growth["unroll+selective"] > 10 * max(growth["unroll"], 0.01)
 
 
-def test_compile_is_refused_for_selective_policies_only(
-    monkeypatch,
+@pytest.mark.parametrize("graph_parallel", [False, True])
+def test_compile_is_refused_for_selective_and_nested_policies(
+    monkeypatch, graph_parallel
 ):
     monkeypatch.delenv(checkpointing.COMPILE_NESTED_OVERRIDE, raising=False)
     refused = {"selective", "unroll+selective", "latent+selective"}
+    if not graph_parallel:  # memory grows with every update on one GPU
+        refused |= {"unroll+internal", "latent+internal"}
     for policy in checkpointing.CKPT_POLICIES:
-        conflict = checkpointing.compile_conflict(policy, False, 2)
+        conflict = checkpointing.compile_conflict(
+            policy, False, 2, graph_parallel=graph_parallel
+        )
         assert (conflict is not None) == (policy in refused), policy
         if conflict:
             assert "Fix:" in conflict and policy in conflict

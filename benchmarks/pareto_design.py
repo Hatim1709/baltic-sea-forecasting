@@ -206,19 +206,16 @@ STAGES_Q025 = {
 
 # Repeat of both follow-up studies (2026-12-24). In the first run every compiled
 # variant with checkpointing failed (127 launches, CheckpointError); since the
-# fix (POLICIES.md, --compile_layers) they work, and so do the nested policies.
-# The whole studies are repeated, not only the failed launches: the fix also
+# fix (POLICIES.md, --compile_layers) they work. The whole studies are repeated, not only the failed launches: the fix also
 # changes how off+compile runs, and compiled and eager variants are only
-# compared inside one session. Same settings; new are the compiled nested
-# policies and, in t2_qf, off and internal compiled.
-COMPILED_NESTED = compiled(["unroll+internal", "latent+internal"])
-
-
+# compared inside one session. Same settings; new are only off and internal
+# compiled in t2_qf. Compiled nested policies are left out: on one GPU their
+# memory grows with every update (POLICIES.md).
 def repeated(stage, seed, more=()):
     return {
         **stage,
         "seed": seed,
-        "variants": stage["variants"] + list(more) + COMPILED_NESTED,
+        "variants": stage["variants"] + list(more),
         "purpose": "repeat with working compiled checkpointing: "
         + stage["purpose"],
     }

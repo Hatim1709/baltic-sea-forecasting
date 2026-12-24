@@ -143,12 +143,9 @@ def test_repeated_studies_add_only_compiled_variants():
             count = len(before["variants"])
             assert after["variants"][:count] == before["variants"]
             added = after["variants"][count:]
-            assert {
-                "unroll+internal+compile", "latent+internal+compile"
-            } <= set(added)
             for variant in added:
                 assert variant.endswith("+compile")
-                assert "selective" not in variant
+                assert runner.parse_variant(variant)["base"] not in COMPILE_BLOCKED
                 assert variant[: -len("+compile")] in after["variants"]
 
 
