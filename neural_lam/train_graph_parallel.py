@@ -40,7 +40,7 @@ from .graph_parallel import (
 )
 from .models.graph_efm import GraphEFM
 from .partition_owners import graph_fingerprint, load_owners
-from .train_model import build_parser
+from .train_model import build_parser, resolve_legacy_options
 from .weather_dataset import WeatherDataModule
 
 
@@ -113,6 +113,12 @@ def parse_args(argv=None):
         "has passed; useful when the serial model OOMs",
     )
     args = parser.parse_args(argv)
+    try:
+        resolve_legacy_options(args)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.compile_layers:
+        parser.error("--compile_layers is supported by train_model only")
     for field in ("var_leads_metrics_watch", "var_leads_val_plot"):
         value = getattr(args, field)
         setattr(args, field, {int(k): v for k, v in json.loads(value).items()})
@@ -258,7 +264,12 @@ def _capture_log_dict(model, dictionary, **_kwargs):
 def _step_loss(model, batch, capture_predictions=False):
     if not capture_predictions:
         return model.training_step(batch), None
-    original = model.compute_step_loss
+    # The latent policies compute a step in compute_step_loss_latent_split
+    # (see GraphEFM.training_step), all others in compute_step_loss.
+    name = "compute_step_loss"
+    if getattr(model, "ckpt_latent", False) and model.step_checkpoint_active():
+        name = "compute_step_loss_latent_split"
+    original = getattr(model, name)
     predictions = []
 
     def capture(*args, **kwargs):
@@ -271,11 +282,11 @@ def _step_loss(model, batch, capture_predictions=False):
         )
         return result
 
-    model.compute_step_loss = capture
+    setattr(model, name, capture)
     try:
         return model.training_step(batch), predictions
     finally:
-        model.compute_step_loss = original
+        setattr(model, name, original)
 
 
 def _reference_step(model, batch):
@@ -719,6 +730,9 @@ def _build_data_and_model(args):
         statistics_datastore_boundary=stats_boundary,
         statistics_datastore_atmosphere=stats_atmosphere,
     )
+    # The GNN layers exist now, so --ckpt_policy can be applied to them; the
+    # adapters of install_graph_parallel keep these layer objects.
+    model.update_checkpointing(args.ar_steps_train)
     model.log_dict = MethodType(_capture_log_dict, model)
     # For --gp-val-batches; kept on the loader so that callers of this
     # function keep receiving three values.

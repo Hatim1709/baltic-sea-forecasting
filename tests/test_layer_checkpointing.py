@@ -1,8 +1,11 @@
 """Per-layer gradient checkpointing of the graph layers.
 
 The layer outputs and all gradients (inputs and parameters) must be bit for
-bit the same with and without ``checkpoint_layer``, and the layer must
-actually be recomputed during backward. On CPU in float64 and float32.
+bit the same with and without the layer's ``ckpt_inner`` switch (full or
+selective, set by ``--ckpt_policy`` internal / selective and their nested
+forms), and the layer must actually be recomputed during backward. On CPU in
+float64 and float32. Nils's tests/test_checkpoint_policy.py covers the
+policies on whole models.
 """
 
 # Third-party
@@ -11,6 +14,8 @@ import torch
 import torch.utils.checkpoint
 
 # First-party
+from neural_lam import checkpointing
+
 from neural_lam.interaction_net import (
     FlexibleNet,
     InteractionNet,
@@ -107,7 +112,7 @@ class _Calls:
 
 def _run(layer, dtype, checkpoint):
     layer.zero_grad(set_to_none=True)
-    layer.checkpoint_layer = checkpoint
+    layer.ckpt_inner = checkpoint
     inputs = _inputs(layer, dtype)
     calls = _Calls(layer)
     output = layer(*inputs)
@@ -127,12 +132,13 @@ def _run(layer, dtype, checkpoint):
     return outputs, gradients, forward_calls, calls.count
 
 
+@pytest.mark.parametrize("mode", [True, checkpointing.SELECTIVE])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 @pytest.mark.parametrize("name", list(_layers()))
-def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype):
+def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype, mode):
     layer = _layers()[name].to(dtype).train()
     plain = _run(layer, dtype, checkpoint=False)
-    checkpointed = _run(layer, dtype, checkpoint=True)
+    checkpointed = _run(layer, dtype, checkpoint=mode)
     for expected, actual in zip(plain[0], checkpointed[0]):
         assert torch.equal(expected, actual), f"{name}: output differs"
     assert len(plain[1]) == len(checkpointed[1])
@@ -141,7 +147,8 @@ def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype):
         assert torch.equal(
             expected, actual
         ), f"{name}: gradient {index} differs"
-    # Without checkpointing the edge MLP runs once; with it, again in backward
+    # Without checkpointing the edge MLP runs once; with it, again in
+    # backward (selective: its matrix products come from the cache)
     assert plain[2] == plain[3] == checkpointed[2] > 0
     assert checkpointed[3] == 2 * checkpointed[2], name
 
@@ -149,7 +156,7 @@ def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype):
 @pytest.mark.parametrize("mode", ["eval", "no_grad"])
 def test_no_recomputation_outside_training(mode):
     layer = _layers()["interaction"].double()
-    layer.checkpoint_layer = True
+    layer.ckpt_inner = True
     send, rec, edge, _ = _inputs(layer, torch.float64)
     calls = _Calls(layer)
     if mode == "eval":
@@ -165,7 +172,7 @@ def test_no_recomputation_outside_training(mode):
 
 
 def test_nested_in_a_step_checkpoint():
-    """Granularity "both": layers checkpointed inside a checkpointed step."""
+    """Policy unroll+internal: layers checkpointed inside a checkpointed step."""
     layers = _layers()
     first, second = (
         layers["interaction"].double(),
@@ -181,7 +188,7 @@ def test_nested_in_a_step_checkpoint():
     for layer_checkpoint in (False, True):
         for module in (first, second):
             module.zero_grad(set_to_none=True)
-            module.checkpoint_layer = layer_checkpoint
+            module.ckpt_inner = layer_checkpoint
         send, rec, edge, _ = _inputs(first, torch.float64)
         calls = [_Calls(first), _Calls(second)]
         loss = torch.utils.checkpoint.checkpoint(
@@ -204,13 +211,44 @@ def test_nested_in_a_step_checkpoint():
 
 def test_command_line_option():
     # First-party
-    from neural_lam.interaction_net import CHECKPOINT_GRANULARITIES
     from neural_lam.train_model import build_parser
 
     parser = build_parser()
-    assert parser.parse_args([]).checkpoint_granularity == "step"
-    for value in CHECKPOINT_GRANULARITIES:
-        arguments = parser.parse_args(["--checkpoint_granularity", value])
-        assert arguments.checkpoint_granularity == value
+    assert parser.parse_args([]).ckpt_policy == "auto"
+    for value in checkpointing.CKPT_POLICIES:
+        arguments = parser.parse_args(["--ckpt_policy", value])
+        assert arguments.ckpt_policy == value
     with pytest.raises(SystemExit):
-        parser.parse_args(["--checkpoint_granularity", "block"])
+        parser.parse_args(["--ckpt_policy", "block"])
+
+
+@pytest.mark.parametrize(
+    "old, policy",
+    [("step", "auto"), ("layer", "internal"), ("both", "unroll+internal")],
+)
+def test_older_spelling_maps_onto_the_policy(old, policy):
+    """--checkpoint_granularity (hidden) still runs recorded commands."""
+    # First-party
+    from neural_lam.train_model import build_parser, resolve_legacy_options
+
+    parser = build_parser()
+    assert "--checkpoint_granularity" not in parser.format_help()
+    arguments = parser.parse_args(["--checkpoint_granularity", old])
+    assert resolve_legacy_options(arguments).ckpt_policy == policy
+    if policy != "auto":
+        clash = parser.parse_args(
+            ["--checkpoint_granularity", old, "--ckpt_policy", "selective"]
+        )
+        with pytest.raises(ValueError):
+            resolve_legacy_options(clash)
+
+
+def test_older_determinism_spelling():
+    # First-party
+    from neural_lam.train_model import build_parser, resolve_legacy_options
+
+    parser = build_parser()
+    assert parser.parse_args([]).deterministic == "on"
+    assert "--non_deterministic" not in parser.format_help()
+    arguments = parser.parse_args(["--non_deterministic"])
+    assert resolve_legacy_options(arguments).deterministic == "off"

@@ -149,6 +149,8 @@ def test_model_without_graph_parallel_ignores_the_flag():
 
     class Holder(torch.nn.Module):
         unroll_ckpt_func = ARModel.unroll_ckpt_func
+        step_checkpoint_active = ARModel.step_checkpoint_active
+        run_step_block = ARModel.run_step_block
 
     holder = Holder().train()
     holder.grad_checkpointing = True

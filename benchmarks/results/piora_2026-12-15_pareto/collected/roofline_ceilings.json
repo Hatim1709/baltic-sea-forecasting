@@ -1,0 +1,87 @@
+{
+ "devices": [
+  "NVIDIA A100 80GB PCIe"
+ ],
+ "kernels": {
+  "copy_fp32": {
+   "unit": "GB/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 1669.574349415167,
+   "ci_low": 1667.7816956046122,
+   "ci_high": 1675.6437792080092,
+   "best_block_any_launch": 1683.6480612140092
+  },
+  "add_fp32": {
+   "unit": "GB/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 1695.3538127533157,
+   "ci_low": 1693.8925784700416,
+   "ci_high": 1718.103284721903,
+   "best_block_any_launch": 1731.8476542698515
+  },
+  "add_bf16": {
+   "unit": "GB/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 1690.7062752775187,
+   "ci_low": 1689.3442907001322,
+   "ci_high": 1692.161354966279,
+   "best_block_any_launch": 1700.5773820057236
+  },
+  "gather_bf16": {
+   "unit": "GB/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 313.6940704773352,
+   "ci_low": 306.1866799074943,
+   "ci_high": 317.3900912917551,
+   "best_block_any_launch": 320.0751145269375
+  },
+  "scatter_add_bf16": {
+   "unit": "GB/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 214.0534765007773,
+   "ci_low": 213.66024715505773,
+   "ci_high": 216.5774964245619,
+   "best_block_any_launch": 220.10495204462237
+  },
+  "scatter_add_fp32": {
+   "unit": "GB/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 853.6474577791514,
+   "ci_low": 830.4429585218704,
+   "ci_high": 862.9748527128149,
+   "best_block_any_launch": 873.5832141187052
+  },
+  "matmul_bf16": {
+   "unit": "TFLOP/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 260.53161537353753,
+   "ci_low": 257.6836091827205,
+   "ci_high": 261.2765932019179,
+   "best_block_any_launch": 272.66863198695245
+  },
+  "matmul_tf32": {
+   "unit": "TFLOP/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 118.42973598432954,
+   "ci_low": 115.10346066419416,
+   "ci_high": 119.40186950306162,
+   "best_block_any_launch": 132.2667947367364
+  },
+  "matmul_fp32": {
+   "unit": "TFLOP/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 18.48761746752374,
+   "ci_low": 18.226137122173025,
+   "ci_high": 18.51644507870993,
+   "best_block_any_launch": 18.918927571833393
+  },
+  "matmul_bf16_mlp_shape": {
+   "unit": "TFLOP/s",
+   "n_launches": 5,
+   "ceiling_median_of_launch_medians": 204.75018100018318,
+   "ci_low": 203.44724949212417,
+   "ci_high": 207.20050098149107,
+   "best_block_any_launch": 210.07498418311636
+  }
+ }
+}

@@ -1,0 +1,12 @@
+device: NVIDIA A100 80GB PCIe   scale=1.0   blocks=30 x 10 calls
+  copy_fp32                   1669.4 GB/s     (best 1680.3, min 1657.7)
+  add_fp32                    1695.4 GB/s     (best 1729.9, min 1686.9)
+  add_bf16                    1691.3 GB/s     (best 1700.2, min 1675.0)
+  gather_bf16                  306.2 GB/s     (best 319.6, min 297.5)
+  scatter_add_bf16             215.1 GB/s     (best 219.0, min 209.6)
+  scatter_add_fp32             830.4 GB/s     (best 872.0, min 816.4)
+  matmul_bf16                  261.2 TFLOP/s  (best 272.7, min 224.7)
+  matmul_tf32                  118.7 TFLOP/s  (best 121.1, min 109.2)
+  matmul_fp32                   18.5 TFLOP/s  (best 18.5, min 18.2)
+  matmul_bf16_mlp_shape        205.1 TFLOP/s  (best 208.0, min 197.0)
+written: /scratch/hatim1709/njord/runs/20261215-kolja-nils/nils-out/roofline/roofline_2.json

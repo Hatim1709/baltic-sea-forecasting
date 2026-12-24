@@ -1,0 +1,49 @@
+run,repeat,policy,width,forecast_steps,status,returncode,measured_steps,mean_ms,median_ms,stdev_ms,peak_allocated_mib,peak_reserved_mib,layer_calls,layer_blocks,unroll_blocks,layer_executions_plain_forward,max_rel_loss_diff_vs_off,audit_problems,process_seconds
+01_unroll-internal_r1,1,unroll+internal,1024,6,completed,0,20,10989.966209046543,10935.581087134778,117.78776611731432,14079.5966796875,16550.0,378,252,6,126,0.0,,309.3
+02_unroll-compile_r1,1,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",71.1
+03_unroll_r1,1,unroll,1024,6,completed,0,20,7648.2050547376275,7620.930410921574,61.87289938561138,18816.01025390625,21212.0,252,0,6,126,0.0,,226.7
+04_off_r1,1,off,1024,6,completed,0,20,4234.1516476124525,4232.039260677993,6.3955531772248575,73539.18310546875,75788.0,126,0,0,126,,,140.7
+05_off-compile_r1,1,off+compile,1024,6,completed,0,20,3962.359446566552,3958.198694512248,12.742308277837129,66173.2177734375,68302.0,126,0,0,126,0.0018648985126806655,,146.9
+06_unroll-internal-compile_r1,1,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",39.0
+07_unroll-compile_r2,2,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",44.5
+08_off-compile_r2,2,off+compile,1024,6,completed,0,20,3976.945382915437,3959.110327064991,38.18659790792341,66172.5693359375,68302.0,126,0,0,126,0.0018648985126806655,,149.0
+09_unroll-internal_r2,2,unroll+internal,1024,6,completed,0,20,10954.519237484783,10909.528602845967,92.33254709841954,14080.42431640625,16550.0,378,252,6,126,0.0,,308.9
+10_off_r2,2,off,1024,6,completed,0,20,4239.287556987256,4237.908458337188,13.07137943076064,73540.251953125,75788.0,126,0,0,126,,,139.8
+11_unroll-internal-compile_r2,2,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",36.4
+12_unroll_r2,2,unroll,1024,6,completed,0,20,7699.010953865945,7663.816680200398,135.65977198701503,18818.2236328125,21212.0,252,0,6,126,0.0,,226.4
+13_off-compile_r3,3,off+compile,1024,6,completed,0,20,3962.3500695452094,3947.8459218516946,39.9928228026585,66172.17431640625,68302.0,126,0,0,126,0.0018648985126806655,,149.1
+14_unroll-compile_r3,3,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",41.4
+15_off_r3,3,off,1024,6,completed,0,20,4234.010428097099,4231.5452275797725,10.899786133337349,73540.689453125,75788.0,126,0,0,126,,,140.1
+16_unroll-internal-compile_r3,3,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",36.4
+17_unroll_r3,3,unroll,1024,6,completed,0,20,7693.510720320046,7627.5144927203655,143.38883138585726,18813.61181640625,21212.0,252,0,6,126,0.0,,225.9
+18_unroll-internal_r3,3,unroll+internal,1024,6,completed,0,20,10984.29679395631,10924.8750731349,113.6843190341453,14079.5966796875,16548.0,378,252,6,126,0.0,,308.8
+19_off-compile_r4,4,off+compile,1024,6,completed,0,20,3951.4590355567634,3949.1337900981307,8.11741118449992,66167.71435546875,68302.0,126,0,0,126,0.0018839703204126975,,147.9
+20_unroll_r4,4,unroll,1024,6,completed,0,20,7662.642501201481,7616.488900966942,120.31761187188211,18813.744140625,21214.0,252,0,6,126,0.0,,227.2
+21_unroll-compile_r4,4,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",42.4
+22_unroll-internal_r4,4,unroll+internal,1024,6,completed,0,20,10979.992253985256,10904.955764301121,158.87702301311504,14080.42431640625,16550.0,378,252,6,126,0.0,,307.4
+23_off_r4,4,off,1024,6,completed,0,20,4230.816090106964,4230.853606015444,2.198930787684932,73541.865234375,75788.0,126,0,0,126,,,139.7
+24_unroll-internal-compile_r4,4,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",38.0
+25_unroll-internal-compile_r5,5,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",35.0
+26_unroll_r5,5,unroll,1024,6,completed,0,20,7712.189562804997,7652.990863658488,147.89171210575896,18819.3681640625,21212.0,252,0,6,126,0.0,,228.4
+27_unroll-internal_r5,5,unroll+internal,1024,6,completed,0,20,10992.888527084142,10909.31640099734,180.587246475861,14080.42431640625,16550.0,378,252,6,126,0.0,,309.2
+28_off-compile_r5,5,off+compile,1024,6,completed,0,20,3955.849308054894,3954.262174665928,7.5281045191757805,66177.126953125,68302.0,126,0,0,126,0.0018839703204126975,,148.8
+29_off_r5,5,off,1024,6,completed,0,20,4232.879174966365,4231.728762388229,6.130352838648765,73540.24609375,75788.0,126,0,0,126,,,141.2
+30_unroll-compile_r5,5,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",41.8
+31_off-compile_r6,6,off+compile,1024,6,completed,0,20,3955.4858557879925,3954.2930386960506,5.898051520145403,66165.9404296875,68302.0,126,0,0,126,0.0018648985126806655,,147.4
+32_unroll-compile_r6,6,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",42.9
+33_unroll-internal-compile_r6,6,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",35.4
+34_unroll-internal_r6,6,unroll+internal,1024,6,completed,0,20,11006.864147540182,10950.443127192557,151.06497712032427,14080.42431640625,16550.0,378,252,6,126,0.0,,310.8
+35_off_r6,6,off,1024,6,completed,0,20,4273.681620229036,4241.35251250118,80.3625554240443,73538.31591796875,75788.0,126,0,0,126,,,142.7
+36_unroll_r6,6,unroll,1024,6,completed,0,20,7744.51674874872,7682.14413896203,143.27021025950359,18816.4375,21212.0,252,0,6,126,0.0,,227.3
+37_unroll-internal-compile_r7,7,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",36.6
+38_unroll-internal_r7,7,unroll+internal,1024,6,completed,0,20,11002.454934827983,10941.606521606445,143.02693940874752,14079.5966796875,16550.0,378,252,6,126,0.0,,309.1
+39_unroll-compile_r7,7,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",42.7
+40_unroll_r7,7,unroll,1024,6,completed,0,20,7678.60467992723,7633.733990602195,106.99578885331397,18814.0419921875,21212.0,252,0,6,126,0.0,,224.3
+41_off_r7,7,off,1024,6,completed,0,20,4279.634585510939,4253.101322799921,59.60224614594011,73546.82958984375,75788.0,126,0,0,126,,,141.7
+42_off-compile_r7,7,off+compile,1024,6,completed,0,20,3946.2088321335614,3938.3594458922744,17.99430920817997,66173.93310546875,68302.0,126,0,0,126,0.0018648985126806655,,148.3
+43_unroll-internal-compile_r8,8,unroll+internal+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",37.3
+44_off_r8,8,off,1024,6,completed,0,20,4236.017529666424,4233.057340607047,11.335111933463585,73549.7060546875,75788.0,126,0,0,126,,,140.2
+45_off-compile_r8,8,off+compile,1024,6,completed,0,20,4021.822784561664,4016.9962318614125,66.35742888694686,66172.9072265625,68302.0,126,0,0,126,0.002154275660616195,,150.5
+46_unroll_r8,8,unroll,1024,6,completed,0,20,7713.477027788758,7670.442487113178,107.79273790784795,18812.26953125,21212.0,252,0,6,126,0.0,,228.2
+47_unroll-compile_r8,8,unroll+compile,1024,6,audit_failed,0,0,,,,,,,,,,,"0 rows, expected 25; event counters differ between measured updates",44.5
+48_unroll-internal_r8,8,unroll+internal,1024,6,completed,0,20,11018.130960687995,10950.279395096004,150.48787322376236,14080.42431640625,16550.0,378,252,6,126,0.0,,310.0

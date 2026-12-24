@@ -57,9 +57,9 @@ def _sharded_adamw():
 
 
 def _check(gp, device, checkpoint, mode, granularity=None, halo_cache=False):
-    """granularity, halo_cache: only on runtimes with per-layer
-    checkpointing and the halo cache (the serial reference checkpoints whole
-    steps either way)."""
+    """granularity: a --ckpt_policy, halo_cache: the halo cache (the
+    serial reference checkpoints whole steps, policy "unroll", either
+    way)."""
     ShardedAdamW = _sharded_adamw()
     torch.manual_seed(812)
     model, owners = original._graph_efm_fixture(device)
@@ -76,8 +76,8 @@ def _check(gp, device, checkpoint, mode, granularity=None, halo_cache=False):
         )
     reference = copy.deepcopy(model)
     if granularity is not None:
-        reference.checkpoint_granularity = "step"
-        model.checkpoint_granularity = granularity
+        original.set_policy(reference, "unroll")
+        original.set_policy(model, granularity)
     stage1_model = copy.deepcopy(model)
     stage2_model = model
     for parallel in (stage1_model, stage2_model):
@@ -190,7 +190,7 @@ def _worker(rank, parts, rendezvous, backend):
             if hasattr(gp, "record_and_replay_halos"):
                 # Nested checkpointing with and without the halo cache.
                 for halo_cache in (False, True):
-                    _check(gp, device, True, mode, "both", halo_cache)
+                    _check(gp, device, True, mode, "unroll+internal", halo_cache)
     finally:
         dist.destroy_process_group()
 

@@ -1,0 +1,14 @@
+# Per-launch audit (columns of launches.csv), printed on the cluster after the job.
+# unroll_blocks counts step-level checkpoint blocks: 2 per step for latent.
+unroll           r1 completed  calls=  84 blocks=   0 unroll_blocks= 2 loss_diff=0.0                      audit=ok
+latent           r1 completed  calls=  84 blocks=   0 unroll_blocks= 4 loss_diff=0.0004486474918086691    audit=ok
+latent+internal  r1 completed  calls= 126 blocks=  84 unroll_blocks= 4 loss_diff=0.0004486474918086691    audit=ok
+unroll+internal  r1 completed  calls= 126 blocks=  84 unroll_blocks= 2 loss_diff=0.0                      audit=ok
+off              r1 completed  calls=  42 blocks=   0 unroll_blocks= 0 loss_diff=-                        audit=ok
+unroll@k1        r1 completed  calls=  63 blocks=   0 unroll_blocks= 1 loss_diff=0.0                      audit=ok
+latent           r2 completed  calls=  84 blocks=   0 unroll_blocks= 4 loss_diff=0.0004486474918086691    audit=ok
+off              r2 completed  calls=  42 blocks=   0 unroll_blocks= 0 loss_diff=-                        audit=ok
+latent+internal  r2 completed  calls= 126 blocks=  84 unroll_blocks= 4 loss_diff=0.0004486474918086691    audit=ok
+unroll+internal  r2 completed  calls= 126 blocks=  84 unroll_blocks= 2 loss_diff=0.0                      audit=ok
+unroll           r2 completed  calls=  84 blocks=   0 unroll_blocks= 2 loss_diff=0.0                      audit=ok
+unroll@k1        r2 completed  calls=  63 blocks=   0 unroll_blocks= 1 loss_diff=0.0                      audit=ok

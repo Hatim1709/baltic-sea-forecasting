@@ -1,0 +1,21 @@
+Output of compile_ckpt_verdict.py for the first run of compile_ckpt_check.sbatch
+(commit 6c59a78; ETH student cluster, RTX 5060 Ti, width 512, 1 launch each,
+5 measured updates; copied from the terminal, numbers rounded).
+
+Session A: T=2, deterministic (as in the A100 study)
+  PASS  off                      1458 ms  13115 MiB
+  PASS  off+compile               434 ms  10803 MiB
+  PASS  unroll+compile            566 ms   6012 MiB
+  PASS  internal+compile          551 ms   5393 MiB
+  PASS  latent+compile            599 ms   5242 MiB
+  FAIL  unroll+internal+compile   CheckpointError (audit: 0 rows, expected 10)
+
+Session B: T=6, deterministic
+  FAIL  unroll+internal+compile   CheckpointError (0 rows)
+  FAIL  unroll                    audit: 6 rows, expected 10   (eager, no compile)
+  FAIL  unroll+compile            audit: 6 rows, expected 10   (1665 ms, 6088 MiB)
+
+Session C: T=2, --non_deterministic
+  PASS  off                       526 ms  12252 MiB
+  PASS  unroll+compile            510 ms   6010 MiB
+  FAIL  unroll+internal+compile   CheckpointError (0 rows)

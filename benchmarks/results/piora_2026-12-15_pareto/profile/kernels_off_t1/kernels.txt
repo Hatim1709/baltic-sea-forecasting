@@ -1,0 +1,36 @@
+----------------------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                                  Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+----------------------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                       DistributedDataParallel.forward         0.00%       0.000us         0.00%       0.000us       0.000us     587.314ms        82.37%     587.314ms     587.314ms             1  
+                                                aten::_index_put_impl_         0.33%       2.843ms         2.47%      21.086ms     281.150us     359.060ms        50.36%     406.054ms       5.414ms            75  
+void (anonymous namespace)::indexing_backward_kernel_stride_1<float...         0.00%       0.000us         0.00%       0.000us       0.000us     291.561ms        40.89%     291.561ms       8.835ms            33  
+                                             Optimizer.step#AdamW.step         0.00%       0.000us         0.00%       0.000us       0.000us     160.212ms        22.47%     160.212ms     160.212ms             1  
+                                                           aten::copy_         0.55%       4.726ms        59.81%     511.569ms     420.352us      82.380ms        11.55%     107.286ms      88.156us          1217  
+void at_cuda_detail::cub::DeviceRadixSortOnesweepKernel<at_cuda_det...         0.00%       0.000us         0.00%       0.000us       0.000us      55.290ms         7.75%      55.290ms     345.565us           160  
+void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_...         0.00%       0.000us         0.00%       0.000us       0.000us      50.488ms         7.08%      50.488ms     801.405us            63  
+                                                           aten::fill_         0.93%       7.943ms         2.54%      21.691ms       8.496us      49.325ms         6.92%      49.325ms      19.321us          2553  
+                                                              aten::mm         2.71%      23.139ms         3.01%      25.707ms     113.746us      42.982ms         6.03%      42.982ms     190.187us           226  
+                                                             aten::mul         0.51%       4.386ms         0.95%       8.142ms      16.188us      29.959ms         4.20%      29.959ms      59.560us           503  
+void at::native::vectorized_elementwise_kernel<4, at::native::FillF...         0.00%       0.000us         0.00%       0.000us       0.000us      28.161ms         3.95%      28.161ms      49.232us           572  
+                                                        cudaEventQuery         0.03%     280.988us         0.03%     280.988us       0.666us      24.906ms         3.49%      24.906ms      59.019us           422  
+                                                           aten::addmm         1.83%      15.649ms         2.19%      18.700ms     158.473us      22.296ms         3.13%      22.582ms     191.372us           118  
+                                      aten::native_layer_norm_backward         0.07%     572.576us         0.39%       3.344ms      61.932us      20.304ms         2.85%      22.781ms     421.867us            54  
+           ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_32x5_nn         0.00%       0.000us         0.00%       0.000us       0.000us      19.596ms         2.75%      19.596ms     275.997us            71  
+                                                             aten::sum         0.55%       4.680ms         0.77%       6.579ms      45.369us      18.653ms         2.62%      18.653ms     128.638us           145  
+void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_...         0.00%       0.000us         0.00%       0.000us       0.000us      17.066ms         2.39%      17.066ms     812.681us            21  
+void at::native::unrolled_elementwise_kernel<at::native::direct_cop...         0.00%       0.000us         0.00%       0.000us       0.000us      16.627ms         2.33%      16.627ms      48.616us           342  
+           ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_nt         0.00%       0.000us         0.00%       0.000us       0.000us      16.323ms         2.29%      16.323ms     418.542us            39  
+void at::native::vectorized_elementwise_kernel<4, at::native::FillF...         0.00%       0.000us         0.00%       0.000us       0.000us      16.221ms         2.27%      16.221ms      12.762us          1271  
+                                                    aten::index_select         0.09%     752.984us         0.30%       2.577ms      61.349us      13.728ms         1.93%      15.960ms     379.993us            42  
+void at::native::reduce_kernel<512, 1, at::native::ReduceOp<long, a...         0.00%       0.000us         0.00%       0.000us       0.000us      13.549ms         1.90%      13.549ms     645.197us            21  
+void at::native::(anonymous namespace)::GammaBetaBackwardCUDAKernel...         0.00%       0.000us         0.00%       0.000us       0.000us      13.439ms         1.88%      13.439ms     248.863us            54  
+      ampere_bf16_s16816gemm_bf16_128x256_ldg8_relu_f2f_stages_64x3_tn         0.00%       0.000us         0.00%       0.000us       0.000us      12.585ms         1.76%      12.585ms     314.620us            40  
+void at::native::vectorized_elementwise_kernel<4, at::native::bfloa...         0.00%       0.000us         0.00%       0.000us       0.000us      11.684ms         1.64%      11.684ms      32.638us           358  
+                                                             aten::cat         0.15%       1.293ms         0.24%       2.057ms      30.708us      10.726ms         1.50%      10.726ms     160.091us            67  
+void at::native::(anonymous namespace)::indexSelectLargeIndex<float...         0.00%       0.000us         0.00%       0.000us       0.000us      10.252ms         1.44%      10.252ms     292.908us            35  
+      ampere_bf16_s16816gemm_bf16_128x128_ldg8_relu_f2f_stages_32x5_tn         0.00%       0.000us         0.00%       0.000us       0.000us       8.025ms         1.13%       8.025ms     195.739us            41  
+void at::native::vectorized_elementwise_kernel<4, at::native::CUDAF...         0.00%       0.000us         0.00%       0.000us       0.000us       7.961ms         1.12%       7.961ms      76.547us           104  
+void at::native::(anonymous namespace)::CatArrayBatchedCopy_aligned...         0.00%       0.000us         0.00%       0.000us       0.000us       7.269ms         1.02%       7.269ms     139.787us            52  
+----------------------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 855.386ms
+Self CUDA time total: 713.054ms

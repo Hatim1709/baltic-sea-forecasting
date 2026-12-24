@@ -1,0 +1,32 @@
+Second run of compile_ckpt_check.sbatch (commit cdec84c), ETH student cluster,
+RTX 5060 Ti, width 512, 1 launch each, 5 measured updates. Newest session of
+each part only (the terminal output also repeated the first run); times and
+peak memory rounded as printed by compile_ckpt_verdict.py.
+
+Session A: T=2, deterministic             time (ms)  peak (MiB)
+  PASS  off                                   1460     13115
+  PASS  off+compile                            442     10802
+  PASS  unroll                                2592      7675
+  PASS  unroll+compile                         574      6012
+  PASS  internal                              2574      7080
+  PASS  internal+compile                       574      5394
+  PASS  latent                                2623      6815
+  PASS  latent+compile                         613      5244
+  FAIL  unroll+internal+compile   CheckpointError
+  FAIL  latent+internal+compile   CheckpointError
+  FAIL  selective+compile         compiler backend failed (reason not read yet)
+  FAIL  unroll+selective+compile  compiler backend failed
+  FAIL  latent+selective+compile  compiler backend failed
+
+Session B: T=6, deterministic (epochs of 5 batches now)
+  PASS  unroll                                7623      7756
+  PASS  unroll+compile                        1671      6094
+  PASS  internal+compile                      1619     12893
+  PASS  latent+compile                        1861      5332
+
+Session C: T=2, --non_deterministic
+  PASS  off                                    533     12252
+  PASS  unroll                                 809      6795
+  PASS  unroll+compile                         509      6010
+  PASS  internal+compile                       494      5399
+  PASS  latent+compile                         529      5252

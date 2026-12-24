@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import types
+from functools import partial
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -423,6 +424,11 @@ def _load_graph_efm_class():
         "expand_to_batch",
         "get_clamped_new_state",
         "apply_density_threshold",
+        # The real checkpointing of ARModel (--ckpt_policy)
+        "update_checkpointing",
+        "step_checkpoint_active",
+        "run_step_block",
+        "unroll_ckpt_func",
     }
     methods = [
         node for node in ar_class.body if getattr(node, "name", None) in names
@@ -440,13 +446,21 @@ def _load_graph_efm_class():
         body=methods,
         decorator_list=[],
     )
-    shell_namespace = {"torch": torch, "nn": torch.nn, "utils": utils}
+    checkpointing = importlib.import_module("neural_lam.checkpointing")
+    shell_namespace = {
+        "torch": torch,
+        "nn": torch.nn,
+        "utils": utils,
+        "checkpointing": checkpointing,
+    }
     shell_tree = ast.fix_missing_locations(
         ast.Module(body=[shell_class], type_ignores=[])
     )
     exec(compile(shell_tree, str(base_path), "exec"), shell_namespace)
     base = shell_namespace["FixtureARBase"]
     base.log_dict = lambda self, *args, **kwargs: None
+    base.supports_latent_split = False
+    base.ckpt_latent = False
 
     modules = {}
     for name in (
@@ -470,6 +484,7 @@ def _load_graph_efm_class():
         "metrics": metrics,
         "ARProbModel": base,
         "Union": Union,
+        "partial": partial,
         "NeuralLAMConfig": object,
         "BaseDatastore": object,
         "ConstantLatentEncoder": modules[
@@ -494,6 +509,12 @@ def _load_graph_efm_class():
     return namespace["GraphEFM"], modules, metrics
 
 
+def set_policy(model, policy, ar_steps=2):
+    """Apply a --ckpt_policy to a fixture model, as train_model does."""
+    model.ckpt_policy = policy
+    model.update_checkpointing(ar_steps)
+
+
 def _graph_efm_fixture(device):
     # First-party
     from neural_lam import utils
@@ -510,7 +531,12 @@ def _graph_efm_fixture(device):
     model.grad_checkpointing = False
     model.kl_beta, model.crps_weight = 0.2, 0.0
     model.loss = metrics.nll
-    model.unroll_ckpt_func = lambda function, *args: function(*args)
+    # ARModel's own checkpointing (loaded from source above): policy
+    # "auto" with grad_checkpointing off, so nothing is checkpointed
+    # unless a test sets a policy (set_policy).
+    model.args = types.SimpleNamespace(grad_checkpointing=False)
+    model.ckpt_policy, model.ckpt_unroll_steps = "auto", -1
+    model.halo_cache = False
     model.register_buffer("loss_mask", torch.ones(6, 2, dtype=torch.float64))
     model.register_buffer(
         "grid_static_features", torch.randn(6, 2, dtype=torch.float64)

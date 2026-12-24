@@ -1,40 +1,10 @@
 # Third-party
 import torch
-import torch.utils.checkpoint
 import torch_geometric as pyg
 from torch import nn
 
 # Local
-from . import utils
-
-# What ARModel checkpoints when gradient checkpointing is on; see
-# ARModel.unroll_ckpt_func
-CHECKPOINT_GRANULARITIES = ("step", "layer", "both")
-
-
-def run_graph_layer(layer, send_rep, rec_rep, edge_rep, emb=None):
-    """Run ``layer._layer_forward``, checkpointed if the layer asks for it.
-
-    With ``layer.checkpoint_layer`` set (by ``ARModel`` for the checkpoint
-    granularities "layer" and "both"), only the layer's inputs are kept for
-    backward; its edge MLP, aggregation and node MLP are recomputed one
-    layer at a time during backward. Their intermediate tensors are the
-    largest in the model: one row per edge of the graph. Like the step-level
-    checkpoint this is skipped in eval mode and under ``torch.no_grad()``.
-
-    In the graph-parallel modes the halo exchange happens before this call,
-    in ``ReceiverOwnedLayer``, so the recomputation issues no collective.
-    """
-    if layer.checkpoint_layer and layer.training and torch.is_grad_enabled():
-        return torch.utils.checkpoint.checkpoint(
-            layer._layer_forward,
-            send_rep,
-            rec_rep,
-            edge_rep,
-            emb,
-            use_reentrant=False,
-        )
-    return layer._layer_forward(send_rep, rec_rep, edge_rep, emb)
+from . import checkpointing, utils
 
 
 class InteractionNet(pyg.nn.MessagePassing):
@@ -43,11 +13,12 @@ class InteractionNet(pyg.nn.MessagePassing):
     from Battaglia et al. (2016)
     """
 
+    # Per-layer gradient checkpointing, off by default. Switched on for all
+    # layers by checkpointing.set_internal_checkpointing (--ckpt_policy).
+    ckpt_inner = False
+
     # pylint: disable=arguments-differ
     # Disable to override args/kwargs from superclass
-
-    # Gradient checkpointing of this layer alone; see run_graph_layer
-    checkpoint_layer = False
 
     def __init__(
         self,
@@ -95,8 +66,10 @@ class InteractionNet(pyg.nn.MessagePassing):
 
         # Store number of receiver nodes according to edge_index
         if num_rec is None:
-            # Derive from edge_index
-            self.num_rec = edge_index[1].max() + 1
+            # Derive from edge_index. A Python int (not a 0-d tensor) so
+            # that the size is known to torch.compile and PyG's scatter does
+            # not need a data-dependent read (graph break otherwise).
+            self.num_rec = int(edge_index[1].max()) + 1
         else:
             self.num_rec = num_rec
 
@@ -136,10 +109,36 @@ class InteractionNet(pyg.nn.MessagePassing):
         self.update_edges = update_edges
 
     def forward(self, send_rep, rec_rep, edge_rep, emb=None):
-        """See ``_layer_forward``; checkpointed if ``checkpoint_layer``."""
-        return run_graph_layer(self, send_rep, rec_rep, edge_rep, emb)
+        """
+        Entry point, same arguments and return values as _forward_impl.
 
-    def _layer_forward(self, send_rep, rec_rep, edge_rep, emb=None):
+        With per-layer checkpointing on (ckpt_inner) the whole layer runs as
+        one checkpointed block: the large per-edge tensors inside it are not
+        kept for backward but recomputed from the layer inputs. The result is
+        identical, only memory and compute change. PropagationNet inherits
+        this method and only replaces _forward_impl.
+
+        In the graph-parallel modes the halo exchange happens before this
+        call, in ``graph_parallel.ReceiverOwnedLayer``, so recomputing a
+        checkpointed layer issues no collective.
+        """
+        if checkpointing.internal_active(self):
+            return checkpointing.run_checkpointed(
+                self._run_layer,
+                send_rep,
+                rec_rep,
+                edge_rep,
+                emb,
+                selective=self.ckpt_inner == checkpointing.SELECTIVE,
+            )
+        return self._run_layer(send_rep, rec_rep, edge_rep, emb)
+
+    def _run_layer(self, send_rep, rec_rep, edge_rep, emb=None):
+        """Run the layer computation and count it (see checkpointing.py)"""
+        checkpointing.count_layer_call()
+        return self._forward_impl(send_rep, rec_rep, edge_rep, emb)
+
+    def _forward_impl(self, send_rep, rec_rep, edge_rep, emb=None):
         """
         Apply interaction network to update the representations of receiver
         nodes, and optionally the edge representations.
@@ -224,10 +223,12 @@ class PropagationNet(InteractionNet):
             cond_dim=cond_dim,
         )
 
-    def _layer_forward(self, send_rep, rec_rep, edge_rep, emb=None):
+    def _forward_impl(self, send_rep, rec_rep, edge_rep, emb=None):
         """
         Apply propagation network to update the representations of receiver
         nodes, and optionally the edge representations.
+        (Called through InteractionNet.forward, which adds the optional
+        per-layer checkpointing.)
 
         send_rep: (N_send, d_h), vector representations of sender nodes
         rec_rep: (N_rec, d_h), vector representations of receiver nodes
@@ -273,8 +274,8 @@ class FlexibleNet(pyg.nn.MessagePassing):
     separate sender, receiver and edge dimensions.
     """
 
-    # Gradient checkpointing of this layer alone; see run_graph_layer
-    checkpoint_layer = False
+    # Per-layer gradient checkpointing, off by default (see InteractionNet)
+    ckpt_inner = False
 
     def __init__(
         self,
@@ -297,8 +298,10 @@ class FlexibleNet(pyg.nn.MessagePassing):
 
         # Store number of receiver nodes according to edge_index
         if num_rec is None:
-            # Derive from edge_index
-            self.num_rec = edge_index[1].max() + 1
+            # Derive from edge_index. A Python int (not a 0-d tensor) so
+            # that the size is known to torch.compile and PyG's scatter does
+            # not need a data-dependent read (graph break otherwise).
+            self.num_rec = int(edge_index[1].max()) + 1
         else:
             self.num_rec = num_rec
 
@@ -317,10 +320,28 @@ class FlexibleNet(pyg.nn.MessagePassing):
         self.aggr_mlp = utils.make_mlp(aggr_mlp_recipe, cond_dim=cond_dim)
 
     def forward(self, send_rep, rec_rep, edge_rep, emb=None):
-        """See ``_layer_forward``; checkpointed if ``checkpoint_layer``."""
-        return run_graph_layer(self, send_rep, rec_rep, edge_rep, emb)
+        """
+        Entry point, same arguments and return values as _forward_impl.
+        Runs the layer as one checkpointed block if per-layer checkpointing
+        is on (ckpt_inner), see InteractionNet.forward.
+        """
+        if checkpointing.internal_active(self):
+            return checkpointing.run_checkpointed(
+                self._run_layer,
+                send_rep,
+                rec_rep,
+                edge_rep,
+                emb,
+                selective=self.ckpt_inner == checkpointing.SELECTIVE,
+            )
+        return self._run_layer(send_rep, rec_rep, edge_rep, emb)
 
-    def _layer_forward(self, send_rep, rec_rep, edge_rep, emb=None):
+    def _run_layer(self, send_rep, rec_rep, edge_rep, emb=None):
+        """Run the layer computation and count it (see checkpointing.py)"""
+        checkpointing.count_layer_call()
+        return self._forward_impl(send_rep, rec_rep, edge_rep, emb)
+
+    def _forward_impl(self, send_rep, rec_rep, edge_rep, emb=None):
         """
         Apply propagation network to update the representations of receiver
         nodes, and optionally the edge representations.

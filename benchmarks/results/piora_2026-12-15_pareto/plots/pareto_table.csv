@@ -1,0 +1,28 @@
+steps,variant,role,launches,time_ms,time_ci_low,time_ci_high,mem_gib,mem_ci_low,mem_ci_high
+1,internal,frontier,8,1274.5,1267.4,1283.4,13.187,13.187,13.188
+1,off,frontier,8,731.8,726.2,739.1,18.28,18.28,18.28
+1,selective,frontier,8,1261.3,1252.4,1271.4,15.133,15.132,15.134
+1,unroll,dominated,8,1306.1,1292.3,1325.0,17.725,17.723,17.727
+1,unroll+internal,dominated,8,1868.4,1857.5,1877.5,13.208,13.208,13.208
+1,unroll+selective,dominated,8,1836.9,1824.9,1850.0,16.016,16.014,16.017
+2,internal,frontier,8,2554.1,2535.3,2573.4,16.814,16.813,16.814
+2,off,frontier,8,1442.0,1426.1,1458.8,28.995,28.993,28.996
+2,selective,dominated,8,2520.9,2493.5,2550.0,21.344,21.344,21.346
+2,unroll,tie within interval,8,2584.2,2565.5,2607.8,18.295,18.293,18.296
+2,unroll+internal,frontier,8,3658.7,3646.3,3673.9,13.66,13.659,13.661
+2,unroll+selective,dominated,8,3620.8,3614.8,3631.0,18.627,18.626,18.627
+2,unroll@k1,frontier,8,2007.8,1996.8,2020.4,18.307,18.307,18.308
+6,internal,dominated,8,7586.9,7559.7,7615.4,31.277,31.277,31.277
+6,off,dominated,16,4265.9,4243.1,4302.9,71.818,71.816,71.819
+6,off+compile,frontier,8,3966.6,3954.1,3984.2,64.621,64.619,64.623
+6,selective,dominated,8,7477.5,7453.8,7505.9,46.161,46.161,46.162
+6,unroll,frontier,16,7707.8,7687.3,7729.7,18.373,18.372,18.375
+6,unroll+compile,did not fit,0.0,,,,,,
+6,unroll+internal,frontier,16,11001.7,10978.0,11030.0,13.75,13.75,13.75
+6,unroll+internal+compile,did not fit,0.0,,,,,,
+6,unroll+selective,dominated,8,10914.6,10873.4,10956.9,29.064,29.064,29.065
+6,unroll@k1,frontier,8,4871.9,4831.6,4917.8,61.131,61.129,61.133
+6,unroll@k2,frontier,8,5422.9,5389.3,5469.1,50.442,50.439,50.445
+6,unroll@k3,frontier,8,5969.8,5950.3,5992.3,39.76,39.758,39.762
+6,unroll@k4,frontier,8,6589.0,6540.0,6647.0,29.074,29.072,29.075
+6,unroll@k5,frontier,8,7142.6,7117.1,7167.9,18.385,18.383,18.387
