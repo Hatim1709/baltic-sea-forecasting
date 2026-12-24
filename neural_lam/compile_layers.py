@@ -21,8 +21,29 @@ therefore switches the splitting off. Gradients stay the same; a layer hands
 all of its gradients to DDP at once instead of bucket by bucket.
 """
 
+# Standard library
+import functools
+
 # Third-party
 import torch
+
+
+def _separate_arguments(compiled):
+    """
+    Pass the receivers as a view if they are the same tensor as the senders
+    (every layer inside one mesh level). Otherwise a compiled layer inside two
+    nested checkpoints keeps that tensor after backward, in every update, until
+    the memory is full (torch 2.6; unroll+internal and latent+internal). A view
+    copies nothing.
+    """
+
+    @functools.wraps(compiled)
+    def call(send_rep, rec_rep, *args, **kwargs):
+        if rec_rep is send_rep:
+            rec_rep = rec_rep.view_as(rec_rep)
+        return compiled(send_rep, rec_rep, *args, **kwargs)
+
+    return call
 
 
 def compile_layers(root, enabled=True, **compile_kwargs):
@@ -57,7 +78,9 @@ def compile_layers(root, enabled=True, **compile_kwargs):
             if eager is None:
                 eager = module._forward_impl
                 module._forward_impl_eager = eager
-            module._forward_impl = torch.compile(eager, **kwargs)
+            module._forward_impl = _separate_arguments(
+                torch.compile(eager, **kwargs)
+            )
         elif hasattr(module, "_forward_impl_eager"):
             module._forward_impl = module._forward_impl_eager
             del module._forward_impl_eager

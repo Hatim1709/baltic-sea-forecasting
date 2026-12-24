@@ -173,12 +173,15 @@ so the two saved different tensors. `compile_layers` now switches the splitting
 off. With it off, `unroll`, `internal` and `latent` train compiled on the A100 with
 torch 2.6, with constant memory. torch 2.8 was not retested.
 
-**Compiled nested policies (`unroll+internal`, `latent+internal`) keep memory on one
-GPU:** 18, 28, 38, 47, 57 GiB in the first five updates of `latent+internal` at 0.25
-degree. It also happens without DDP, without the inductor backend and in FP32, and a
-garbage collection does not free it (Piora jobs 113274 and 113353); the cause is not
-known. In graph-parallel training on 4 GPUs the peak is constant over 25 updates. The
-guard refuses them without `--graph_parallel_gpus`, and the selective policies always.
+**Compiled nested policies (`unroll+internal`, `latent+internal`) lost memory in every
+update on one GPU** (18, 28, 38, 47, 57 GiB in the first five updates of
+`latent+internal` at 0.25 degree). A layer inside one mesh level gets the same tensor
+as senders and receivers; compiled and inside two nested checkpoints, it kept that
+tensor after backward. `compile_layers` now passes the receivers as a view. With it the
+peak is constant over 25 updates (Piora job 113359: T=6, width 1024, `latent+internal`
+8.0 GiB and 1673 ms compiled, 9.4 GiB and 2361 ms not compiled; one launch each). In
+graph-parallel training the two tensors are different, so it was never affected. The
+guard refuses the selective policies only.
 
 ## Which one to use
 

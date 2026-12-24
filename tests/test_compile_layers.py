@@ -1,9 +1,11 @@
 """Tests of --compile_layers (neural_lam/compile_layers.py), run on CPU"""
 
 # Standard library
+import gc
 import os
 import shutil
 import sys
+import weakref
 
 # Third-party
 import pytest
@@ -162,3 +164,44 @@ def test_compiled_checkpoints_work_inside_ddp(one_process_group, inner, step):
 
     for new, ref in zip(gradients(True), gradients(False)):
         torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+
+
+def test_compiled_nested_checkpoints_free_their_tensors():
+    """
+    With the same tensor as senders and receivers, a compiled layer inside two
+    nested checkpoints kept it after backward, in every update.
+    """
+    edge_index = _same_level_edges()
+    torch.manual_seed(0)
+    layers = torch.nn.ModuleList(
+        InteractionNet(edge_index, 16).double() for _ in range(2)
+    )
+    seen = []
+
+    def step(nodes, edges):
+        for layer in layers:
+            seen.append(weakref.ref(nodes))
+            nodes, edges = layer(nodes, nodes, edges)
+        return nodes
+
+    def update():
+        layers.zero_grad()
+        nodes = _rand(BATCH, NUM_NODES, 16, seed=1)
+        edges = _rand(BATCH, edge_index.shape[1], 16, seed=2)
+        out = torch.utils.checkpoint.checkpoint(
+            step, nodes, edges, use_reentrant=False
+        )
+        (out**2).sum().backward()
+        return [p.grad.clone() for p in layers.parameters() if p.grad is not None]
+
+    for layer in layers:
+        layer.ckpt_inner = True
+    reference = update()
+    compile_layers(layers, backend="aot_eager")
+    seen.clear()
+    for _ in range(3):
+        for new, ref in zip(update(), reference):
+            torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+    gc.collect()
+    assert len(seen) >= 12  # forward and recomputation
+    assert not [ref for ref in seen if ref() is not None]
