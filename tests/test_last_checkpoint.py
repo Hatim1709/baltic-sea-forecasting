@@ -128,3 +128,23 @@ def test_checkpoint_holds_the_weights_of_its_epoch(tmp_path):
     torch.testing.assert_close(
         second["state_dict"]["layer.weight"], model.layer.weight.detach()
     )
+
+
+def test_no_checkpoints_removes_every_checkpoint_callback(tmp_path):
+    """--no_checkpoints left LastCheckpoint in, and the Trainer refused it"""
+    # First-party
+    from neural_lam.train_model import without_checkpoints
+
+    timer = pl.callbacks.Timer()
+    callbacks = [
+        pl.callbacks.ModelCheckpoint(dirpath=tmp_path),
+        LastCheckpoint(dirpath=str(tmp_path)),
+        timer,
+    ]
+    settings = {
+        "enable_checkpointing": False, "logger": False, "accelerator": "cpu"
+    }
+    with pytest.raises(Exception, match="enable_checkpointing=False"):
+        pl.Trainer(callbacks=list(callbacks), **settings)
+    assert without_checkpoints(callbacks) == [timer]
+    pl.Trainer(callbacks=without_checkpoints(callbacks), **settings)

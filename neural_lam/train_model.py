@@ -113,6 +113,17 @@ def _limit_batches(value):
     return int(value) if value > 1 else float(value)
 
 
+def without_checkpoints(callbacks):
+    """
+    The callbacks that write no checkpoint (--no_checkpoints). Filters the base
+    class, which LastCheckpoint shares with Lightning's ModelCheckpoint: a
+    Trainer with enable_checkpointing=False refuses every subclass of it.
+    """
+    return [
+        cb for cb in callbacks if not isinstance(cb, pl.callbacks.Checkpoint)
+    ]
+
+
 class StepMeasurements(pl.Callback):
     def __init__(self, warmup=5):
         self.warmup = warmup
@@ -1450,11 +1461,7 @@ def main(input_args=None):
     last_ckpt_callback = LastCheckpoint(dirpath=f"saved_models/{run_name}")
     callbacks.append(last_ckpt_callback)
     if args.no_checkpoints:
-        callbacks = [
-            cb
-            for cb in callbacks
-            if not isinstance(cb, pl.callbacks.ModelCheckpoint)
-        ]
+        callbacks = without_checkpoints(callbacks)
     callbacks.append(StepMeasurements(warmup=5))
     if args.profile_dir:
         callbacks.append(
