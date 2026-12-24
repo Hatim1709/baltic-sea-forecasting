@@ -123,7 +123,7 @@ else
     source "$VENV/bin/activate"
 fi
 python "$DESIGN" --study "$STUDY" --stages > /dev/null 2>&1 \
-    || die "unknown STUDY '$STUDY' (pareto, nondet, q025, nondet_fixed or q025_fixed)"
+    || die "unknown STUDY '$STUDY' (see pareto_design.py)"
 if [ "$STUDY" = pareto ]; then
     DEFAULT_STAGES="selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect"
 else
@@ -411,7 +411,7 @@ for stage in $STAGES; do
         work)       run_stage work stage_work ;;
         profile)    run_stage profile stage_profile ;;
         smoke)      run_stage smoke stage_smoke ;;
-        t6_main|t2_main|t1_main|t6_compile|t6_nd|t2_nd|t1_nd|t1_q|t2_q|t6_ndf|t2_ndf|t1_ndf|t1_qf|t2_qf) run_stage "$stage" stage_bench "$stage" ;;
+        t6_main|t2_main|t1_main|t6_compile|t6_nd|t2_nd|t1_nd|t1_q|t2_q|t6_ndf|t2_ndf|t1_ndf|t1_qf|t2_qf|t6_ndn|t2_ndn|t1_ndn|t1_qn|t2_qn) run_stage "$stage" stage_bench "$stage" ;;
         collect)    FORCE_SAVE=$FORCE; FORCE=1; run_stage collect stage_collect; FORCE=$FORCE_SAVE ;;
         *) die "unknown stage '$stage' (see the header of this file)" ;;
     esac

@@ -209,8 +209,9 @@ STAGES_Q025 = {
 # fix (POLICIES.md, --compile_layers) they work. The whole studies are repeated, not only the failed launches: the fix also
 # changes how off+compile runs, and compiled and eager variants are only
 # compared inside one session. Same settings; new are only off and internal
-# compiled in t2_qf. Compiled nested policies are left out: on one GPU their
-# memory grows with every update (POLICIES.md).
+# compiled in t2_qf. Compiled nested policies were left out, because their memory
+# grew with every update on one GPU (POLICIES.md); the *_nested studies below
+# measure them with the fix.
 def repeated(stage, seed, more=()):
     return {
         **stage,
@@ -261,6 +262,36 @@ STUDIES["nondet_fixed"] = {
     "stages": STAGES_NONDET_FIXED,
 }
 STUDIES["q025_fixed"] = {**STUDIES["q025"], "stages": STAGES_Q025_FIXED}
+
+# Add-on (2026-12-25): the compiled nested policies, after the fix of their
+# memory growth. `off` and `internal+compile` connect it to the *_fixed studies.
+NESTED = ["unroll+internal", "latent+internal"]
+
+
+def nested_stage(steps, seed):
+    return {
+        "steps": steps,
+        "seed": seed,
+        "variants": ["off", "internal+compile"] + NESTED + compiled(NESTED),
+        "purpose": "compiled nested policies against their eager twins",
+    }
+
+
+STUDIES["nondet_nested"] = {
+    **STUDIES["nondet"],
+    "stages": {
+        "t6_ndn": nested_stage(6, 20261231),
+        "t2_ndn": nested_stage(2, 20261232),
+        "t1_ndn": nested_stage(1, 20261233),
+    },
+}
+STUDIES["q025_nested"] = {
+    **STUDIES["q025"],
+    "stages": {
+        "t1_qn": nested_stage(1, 20261234),
+        "t2_qn": nested_stage(2, 20261235),
+    },
+}
 
 
 def stages_of(study="pareto"):

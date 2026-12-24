@@ -13,7 +13,7 @@
 set -uo pipefail
 ROOT="$HOME/njord-pareto-compiled-20261224"
 BASE="/scratch/$USER/njord/pareto-compiled-20261224"
-export REPO="$ROOT/runtime"
+export REPO="$ROOT/${RUNTIME:-runtime}"
 export CC=/usr/bin/gcc CXX=/usr/bin/g++
 export WORKDIR="$BASE/work-$STAGE" OUT="$BASE/results/${STUDY:-smoke}/$STAGE"
 export TORCHINDUCTOR_CACHE_DIR="$WORKDIR/inductor-cache"

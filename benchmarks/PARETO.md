@@ -341,6 +341,20 @@ showed that their memory grows with every update on one GPU (T=2: 44 GiB instead
 9; T=6: out of memory in the 5th update), so they were removed and are refused
 there again (`POLICIES.md`).
 
+**Add-on for the compiled nested policies (2026-12-25).** `STUDY=nondet_nested` (T=6, 2,
+1; 6 variants, 8 launches, 144 launches) and `STUDY=q025_nested` (T=1, 2; 3 launches, 36
+launches), with the fix of the memory growth: `unroll+internal` and `latent+internal`,
+eager and compiled, with `off` and `internal+compile` as a connection to the study above.
+Expected: compiled nested policies take 0.6 to 0.8 times the time of their eager twins
+and 10 to 25 % less memory, with a constant peak over the 25 updates. This is after a
+check with one launch each (job 113359: 0.71 and 0.61 times the time at T=6 and at 0.25
+degree), so it is a confirmation, not a blind prediction.
+
+The study above runs without the fix of the memory growth, which also changes the call
+of the simple compiled policies (a view instead of the tensor). In 3 alternating pairs at
+T=2 the fixed version took 3 % longer (`internal` 458 against 444 ms, `latent` 514 against
+501 ms), within the spread between launches of up to 10 %.
+
 ## Disk space and what is stored (2026-12-21)
 
 **What went wrong.** Each launch runs `train_model`, which by default writes
