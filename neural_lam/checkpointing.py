@@ -129,17 +129,16 @@ def policy_flags(policy, force_unroll, ar_steps_train):
     return _FIXED_POLICIES[policy]
 
 
-# --compile_layers does not work with every checkpoint policy. Measured on the
-# student cluster (torch 2.8, 2026-12-18; the A100 with torch 2.6 agrees for
-# unroll+internal):
-#   works:   off, unroll, internal, latent
-#   broken:  unroll+internal, latent+internal (nested checkpoints: the
-#            recompute saves other tensors, torch.utils.checkpoint.
-#            CheckpointError, found after minutes of compiling), and every
-#            selective policy (selective, unroll+selective, latent+selective:
-#            the compiler backend fails; reason not yet analysed)
-#   unmeasured: unroll+selective at T=6 etc. are treated like the measured
-#            ones of the same kind.
+# --compile_layers does not work with every checkpoint policy.
+#   works:   off, unroll, internal, latent, unroll+internal, latent+internal
+#            (torch 2.6, A100, 2026-12-24). The CheckpointError that
+#            checkpointed policies gave under DistributedDataParallel came from
+#            torch.compile's graph splitting, see compile_layers.py. The nested
+#            ones also failed with torch 2.8 (2026-12-18); not repeated there
+#            with the splitting switched off.
+#   refused: every selective policy. The compiler backend failed with torch
+#            2.8; with torch 2.6 training runs, but no sign of compiled
+#            kernels was seen. Neither is analysed.
 COMPILE_NESTED_OVERRIDE = "NJORD_ALLOW_COMPILE_NESTED"
 
 
@@ -149,27 +148,19 @@ def compile_conflict(policy, force_unroll=False, ar_steps_train=1):
     this policy, else None. Setting NJORD_ALLOW_COMPILE_NESTED=1 switches the
     check off (used by benchmarks/compile_ckpt_check.sbatch to test it).
     """
-    unroll, internal = policy_flags(policy, force_unroll, ar_steps_train)
+    _, internal = policy_flags(policy, force_unroll, ar_steps_train)
     if os.environ.get(COMPILE_NESTED_OVERRIDE):
         return None
-    if internal == SELECTIVE:
-        why = (
-            "selective checkpointing (SAC) and compiled layers: the compiler "
-            "backend fails (measured with torch 2.8)"
-        )
-    elif unroll and internal:
-        why = (
-            "it nests per-layer checkpoints inside step checkpoints, and the "
-            "recomputation then saves other tensors than the original "
-            "forward pass (torch.utils.checkpoint.CheckpointError; measured "
-            "with torch 2.6 and 2.8)"
-        )
-    else:
+    if internal != SELECTIVE:
         return None
+    why = (
+        "selective checkpointing (SAC) and compiled layers: the compiler "
+        "backend fails (measured with torch 2.8)"
+    )
     return (
         f"--compile_layers does not work with --ckpt_policy {policy}: {why}. "
-        "Fix: drop --compile_layers for this policy, or use off, unroll, "
-        "internal or latent, which work with it. To test it anyway set "
+        "Fix: drop --compile_layers for this policy, or use one without "
+        "'selective', which work with it. To test it anyway set "
         f"{COMPILE_NESTED_OVERRIDE}=1."
     )
 
