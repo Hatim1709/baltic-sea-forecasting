@@ -1,0 +1,6 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+torch 2.6.0+cu124 cuda 12.4
+cudnn 90100
+device NVIDIA A100 80GB PCIe _CudaDeviceProperties(name='NVIDIA A100 80GB PCIe', major=8, minor=0, total_memory=81151MB, multi_processor_count=108, uuid=7c6b1f8b-1892-6ff2-f607-8fc5331885a6, L2_cache_size=40MB)
+tf32 matmul False

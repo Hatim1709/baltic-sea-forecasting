@@ -1,0 +1,1048 @@
+{
+  "args": {
+    "workdir": "/scratch/hatim1709/njord",
+    "output_dir": "ckpt_policy_runs",
+    "session_dir": "/scratch/hatim1709/njord/ckpt_nondet/t6_nd",
+    "retry_failed": false,
+    "source": "/scratch/hatim1709/njord/runs/20261220-nils-final/nils",
+    "width": 1024,
+    "scale": "1deg",
+    "data_dir": null,
+    "non_deterministic": true,
+    "steps": 6,
+    "launches": 8,
+    "measured": 20,
+    "policies": [
+      "off",
+      "unroll",
+      "internal",
+      "selective",
+      "unroll+internal",
+      "unroll+selective",
+      "latent",
+      "latent+internal",
+      "latent+selective",
+      "unroll@k1",
+      "unroll@k2",
+      "unroll@k3",
+      "unroll@k4",
+      "unroll@k5",
+      "latent@k1",
+      "latent@k3",
+      "latent@k5",
+      "off+compile",
+      "unroll+compile",
+      "unroll@k3+compile",
+      "unroll@k5+compile",
+      "internal+compile",
+      "latent+compile",
+      "latent@k5+compile"
+    ],
+    "seed": 20261211,
+    "timeout": 1200,
+    "train_module": "neural_lam.train_model",
+    "extra_args": "--non_deterministic",
+    "reference": null,
+    "skip_reference_check": false,
+    "dry_run": false,
+    "summarize_only": null
+  },
+  "plan": [
+    {
+      "run": "01_latent-k1_r1",
+      "repeat": 1,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "02_latent-selective_r1",
+      "repeat": 1,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "03_latent-k5_r1",
+      "repeat": 1,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "04_off_r1",
+      "repeat": 1,
+      "policy": "off"
+    },
+    {
+      "run": "05_unroll_r1",
+      "repeat": 1,
+      "policy": "unroll"
+    },
+    {
+      "run": "06_unroll-k2_r1",
+      "repeat": 1,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "07_off-compile_r1",
+      "repeat": 1,
+      "policy": "off+compile"
+    },
+    {
+      "run": "08_internal_r1",
+      "repeat": 1,
+      "policy": "internal"
+    },
+    {
+      "run": "09_unroll-selective_r1",
+      "repeat": 1,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "10_unroll-k3_r1",
+      "repeat": 1,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "11_latent-internal_r1",
+      "repeat": 1,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "12_internal-compile_r1",
+      "repeat": 1,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "13_unroll-compile_r1",
+      "repeat": 1,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "14_unroll-k3-compile_r1",
+      "repeat": 1,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "15_latent-k5-compile_r1",
+      "repeat": 1,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "16_latent_r1",
+      "repeat": 1,
+      "policy": "latent"
+    },
+    {
+      "run": "17_latent-compile_r1",
+      "repeat": 1,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "18_unroll-k5_r1",
+      "repeat": 1,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "19_unroll-k4_r1",
+      "repeat": 1,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "20_unroll-k5-compile_r1",
+      "repeat": 1,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "21_unroll-k1_r1",
+      "repeat": 1,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "22_selective_r1",
+      "repeat": 1,
+      "policy": "selective"
+    },
+    {
+      "run": "23_unroll-internal_r1",
+      "repeat": 1,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "24_latent-k3_r1",
+      "repeat": 1,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "25_unroll-k4_r2",
+      "repeat": 2,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "26_off_r2",
+      "repeat": 2,
+      "policy": "off"
+    },
+    {
+      "run": "27_unroll-k5-compile_r2",
+      "repeat": 2,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "28_unroll-k3-compile_r2",
+      "repeat": 2,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "29_internal-compile_r2",
+      "repeat": 2,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "30_unroll-k5_r2",
+      "repeat": 2,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "31_selective_r2",
+      "repeat": 2,
+      "policy": "selective"
+    },
+    {
+      "run": "32_latent-k3_r2",
+      "repeat": 2,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "33_off-compile_r2",
+      "repeat": 2,
+      "policy": "off+compile"
+    },
+    {
+      "run": "34_latent-k1_r2",
+      "repeat": 2,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "35_latent-internal_r2",
+      "repeat": 2,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "36_latent-k5_r2",
+      "repeat": 2,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "37_internal_r2",
+      "repeat": 2,
+      "policy": "internal"
+    },
+    {
+      "run": "38_unroll-compile_r2",
+      "repeat": 2,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "39_unroll-k2_r2",
+      "repeat": 2,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "40_latent_r2",
+      "repeat": 2,
+      "policy": "latent"
+    },
+    {
+      "run": "41_unroll-internal_r2",
+      "repeat": 2,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "42_unroll-selective_r2",
+      "repeat": 2,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "43_latent-compile_r2",
+      "repeat": 2,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "44_latent-selective_r2",
+      "repeat": 2,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "45_latent-k5-compile_r2",
+      "repeat": 2,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "46_unroll_r2",
+      "repeat": 2,
+      "policy": "unroll"
+    },
+    {
+      "run": "47_unroll-k1_r2",
+      "repeat": 2,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "48_unroll-k3_r2",
+      "repeat": 2,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "49_unroll_r3",
+      "repeat": 3,
+      "policy": "unroll"
+    },
+    {
+      "run": "50_unroll-k3_r3",
+      "repeat": 3,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "51_latent-k5-compile_r3",
+      "repeat": 3,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "52_latent_r3",
+      "repeat": 3,
+      "policy": "latent"
+    },
+    {
+      "run": "53_unroll-compile_r3",
+      "repeat": 3,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "54_unroll-k5_r3",
+      "repeat": 3,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "55_off-compile_r3",
+      "repeat": 3,
+      "policy": "off+compile"
+    },
+    {
+      "run": "56_latent-k1_r3",
+      "repeat": 3,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "57_unroll-k3-compile_r3",
+      "repeat": 3,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "58_latent-compile_r3",
+      "repeat": 3,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "59_unroll-k4_r3",
+      "repeat": 3,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "60_off_r3",
+      "repeat": 3,
+      "policy": "off"
+    },
+    {
+      "run": "61_selective_r3",
+      "repeat": 3,
+      "policy": "selective"
+    },
+    {
+      "run": "62_unroll-selective_r3",
+      "repeat": 3,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "63_unroll-internal_r3",
+      "repeat": 3,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "64_internal_r3",
+      "repeat": 3,
+      "policy": "internal"
+    },
+    {
+      "run": "65_latent-selective_r3",
+      "repeat": 3,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "66_unroll-k2_r3",
+      "repeat": 3,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "67_internal-compile_r3",
+      "repeat": 3,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "68_unroll-k5-compile_r3",
+      "repeat": 3,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "69_latent-internal_r3",
+      "repeat": 3,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "70_latent-k3_r3",
+      "repeat": 3,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "71_unroll-k1_r3",
+      "repeat": 3,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "72_latent-k5_r3",
+      "repeat": 3,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "73_latent_r4",
+      "repeat": 4,
+      "policy": "latent"
+    },
+    {
+      "run": "74_latent-k5_r4",
+      "repeat": 4,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "75_off-compile_r4",
+      "repeat": 4,
+      "policy": "off+compile"
+    },
+    {
+      "run": "76_unroll_r4",
+      "repeat": 4,
+      "policy": "unroll"
+    },
+    {
+      "run": "77_internal-compile_r4",
+      "repeat": 4,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "78_latent-k3_r4",
+      "repeat": 4,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "79_unroll-k5-compile_r4",
+      "repeat": 4,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "80_off_r4",
+      "repeat": 4,
+      "policy": "off"
+    },
+    {
+      "run": "81_unroll-k2_r4",
+      "repeat": 4,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "82_latent-k5-compile_r4",
+      "repeat": 4,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "83_selective_r4",
+      "repeat": 4,
+      "policy": "selective"
+    },
+    {
+      "run": "84_unroll-k4_r4",
+      "repeat": 4,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "85_unroll-k3_r4",
+      "repeat": 4,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "86_latent-internal_r4",
+      "repeat": 4,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "87_latent-compile_r4",
+      "repeat": 4,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "88_unroll-k1_r4",
+      "repeat": 4,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "89_latent-selective_r4",
+      "repeat": 4,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "90_unroll-k3-compile_r4",
+      "repeat": 4,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "91_unroll-selective_r4",
+      "repeat": 4,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "92_internal_r4",
+      "repeat": 4,
+      "policy": "internal"
+    },
+    {
+      "run": "93_unroll-compile_r4",
+      "repeat": 4,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "94_unroll-k5_r4",
+      "repeat": 4,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "95_unroll-internal_r4",
+      "repeat": 4,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "96_latent-k1_r4",
+      "repeat": 4,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "97_latent-k5_r5",
+      "repeat": 5,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "98_unroll-k5-compile_r5",
+      "repeat": 5,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "99_latent-k1_r5",
+      "repeat": 5,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "100_unroll-compile_r5",
+      "repeat": 5,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "101_latent-k5-compile_r5",
+      "repeat": 5,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "102_internal_r5",
+      "repeat": 5,
+      "policy": "internal"
+    },
+    {
+      "run": "103_unroll-k3_r5",
+      "repeat": 5,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "104_unroll-k5_r5",
+      "repeat": 5,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "105_latent-k3_r5",
+      "repeat": 5,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "106_unroll-selective_r5",
+      "repeat": 5,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "107_unroll_r5",
+      "repeat": 5,
+      "policy": "unroll"
+    },
+    {
+      "run": "108_unroll-k1_r5",
+      "repeat": 5,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "109_selective_r5",
+      "repeat": 5,
+      "policy": "selective"
+    },
+    {
+      "run": "110_unroll-internal_r5",
+      "repeat": 5,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "111_latent-selective_r5",
+      "repeat": 5,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "112_latent-internal_r5",
+      "repeat": 5,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "113_off_r5",
+      "repeat": 5,
+      "policy": "off"
+    },
+    {
+      "run": "114_unroll-k2_r5",
+      "repeat": 5,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "115_internal-compile_r5",
+      "repeat": 5,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "116_latent_r5",
+      "repeat": 5,
+      "policy": "latent"
+    },
+    {
+      "run": "117_off-compile_r5",
+      "repeat": 5,
+      "policy": "off+compile"
+    },
+    {
+      "run": "118_unroll-k3-compile_r5",
+      "repeat": 5,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "119_unroll-k4_r5",
+      "repeat": 5,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "120_latent-compile_r5",
+      "repeat": 5,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "121_selective_r6",
+      "repeat": 6,
+      "policy": "selective"
+    },
+    {
+      "run": "122_latent-k1_r6",
+      "repeat": 6,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "123_unroll-internal_r6",
+      "repeat": 6,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "124_latent-k5_r6",
+      "repeat": 6,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "125_off_r6",
+      "repeat": 6,
+      "policy": "off"
+    },
+    {
+      "run": "126_unroll-k5_r6",
+      "repeat": 6,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "127_unroll-k3_r6",
+      "repeat": 6,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "128_unroll-k5-compile_r6",
+      "repeat": 6,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "129_latent-internal_r6",
+      "repeat": 6,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "130_unroll-selective_r6",
+      "repeat": 6,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "131_latent-selective_r6",
+      "repeat": 6,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "132_unroll-k2_r6",
+      "repeat": 6,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "133_off-compile_r6",
+      "repeat": 6,
+      "policy": "off+compile"
+    },
+    {
+      "run": "134_latent_r6",
+      "repeat": 6,
+      "policy": "latent"
+    },
+    {
+      "run": "135_latent-k3_r6",
+      "repeat": 6,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "136_latent-k5-compile_r6",
+      "repeat": 6,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "137_unroll-k3-compile_r6",
+      "repeat": 6,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "138_latent-compile_r6",
+      "repeat": 6,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "139_unroll-k4_r6",
+      "repeat": 6,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "140_unroll-compile_r6",
+      "repeat": 6,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "141_unroll_r6",
+      "repeat": 6,
+      "policy": "unroll"
+    },
+    {
+      "run": "142_internal_r6",
+      "repeat": 6,
+      "policy": "internal"
+    },
+    {
+      "run": "143_unroll-k1_r6",
+      "repeat": 6,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "144_internal-compile_r6",
+      "repeat": 6,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "145_latent_r7",
+      "repeat": 7,
+      "policy": "latent"
+    },
+    {
+      "run": "146_unroll-compile_r7",
+      "repeat": 7,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "147_internal-compile_r7",
+      "repeat": 7,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "148_latent-k1_r7",
+      "repeat": 7,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "149_unroll-internal_r7",
+      "repeat": 7,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "150_unroll-k4_r7",
+      "repeat": 7,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "151_unroll-k5-compile_r7",
+      "repeat": 7,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "152_internal_r7",
+      "repeat": 7,
+      "policy": "internal"
+    },
+    {
+      "run": "153_off-compile_r7",
+      "repeat": 7,
+      "policy": "off+compile"
+    },
+    {
+      "run": "154_unroll-k3-compile_r7",
+      "repeat": 7,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "155_unroll-k3_r7",
+      "repeat": 7,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "156_selective_r7",
+      "repeat": 7,
+      "policy": "selective"
+    },
+    {
+      "run": "157_latent-compile_r7",
+      "repeat": 7,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "158_unroll-k1_r7",
+      "repeat": 7,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "159_unroll-k5_r7",
+      "repeat": 7,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "160_latent-k3_r7",
+      "repeat": 7,
+      "policy": "latent@k3"
+    },
+    {
+      "run": "161_latent-internal_r7",
+      "repeat": 7,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "162_unroll-selective_r7",
+      "repeat": 7,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "163_unroll_r7",
+      "repeat": 7,
+      "policy": "unroll"
+    },
+    {
+      "run": "164_latent-k5-compile_r7",
+      "repeat": 7,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "165_latent-selective_r7",
+      "repeat": 7,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "166_unroll-k2_r7",
+      "repeat": 7,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "167_latent-k5_r7",
+      "repeat": 7,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "168_off_r7",
+      "repeat": 7,
+      "policy": "off"
+    },
+    {
+      "run": "169_unroll_r8",
+      "repeat": 8,
+      "policy": "unroll"
+    },
+    {
+      "run": "170_unroll-k5-compile_r8",
+      "repeat": 8,
+      "policy": "unroll@k5+compile"
+    },
+    {
+      "run": "171_latent-k5_r8",
+      "repeat": 8,
+      "policy": "latent@k5"
+    },
+    {
+      "run": "172_latent_r8",
+      "repeat": 8,
+      "policy": "latent"
+    },
+    {
+      "run": "173_unroll-k3_r8",
+      "repeat": 8,
+      "policy": "unroll@k3"
+    },
+    {
+      "run": "174_selective_r8",
+      "repeat": 8,
+      "policy": "selective"
+    },
+    {
+      "run": "175_latent-k1_r8",
+      "repeat": 8,
+      "policy": "latent@k1"
+    },
+    {
+      "run": "176_latent-selective_r8",
+      "repeat": 8,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "177_unroll-k4_r8",
+      "repeat": 8,
+      "policy": "unroll@k4"
+    },
+    {
+      "run": "178_unroll-k5_r8",
+      "repeat": 8,
+      "policy": "unroll@k5"
+    },
+    {
+      "run": "179_internal_r8",
+      "repeat": 8,
+      "policy": "internal"
+    },
+    {
+      "run": "180_unroll-selective_r8",
+      "repeat": 8,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "181_unroll-k2_r8",
+      "repeat": 8,
+      "policy": "unroll@k2"
+    },
+    {
+      "run": "182_unroll-internal_r8",
+      "repeat": 8,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "183_off-compile_r8",
+      "repeat": 8,
+      "policy": "off+compile"
+    },
+    {
+      "run": "184_unroll-k3-compile_r8",
+      "repeat": 8,
+      "policy": "unroll@k3+compile"
+    },
+    {
+      "run": "185_latent-k5-compile_r8",
+      "repeat": 8,
+      "policy": "latent@k5+compile"
+    },
+    {
+      "run": "186_latent-compile_r8",
+      "repeat": 8,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "187_unroll-compile_r8",
+      "repeat": 8,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "188_latent-internal_r8",
+      "repeat": 8,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "189_internal-compile_r8",
+      "repeat": 8,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "190_off_r8",
+      "repeat": 8,
+      "policy": "off"
+    },
+    {
+      "run": "191_unroll-k1_r8",
+      "repeat": 8,
+      "policy": "unroll@k1"
+    },
+    {
+      "run": "192_latent-k3_r8",
+      "repeat": 8,
+      "policy": "latent@k3"
+    }
+  ],
+  "reference_check": {
+    "same_workload": true,
+    "report": "Result: same workload as the reference.\nCheckpointing is set by --ckpt_policy (not --grad_checkpointing); every launch is audited with the event counters.\n--non_deterministic is a study setting and left out of this comparison; the reference runs are deterministic, so ratios to them are NOT like for like."
+  },
+  "provenance": {
+    "time": "2026-12-20T09:05:09.127823+00:00",
+    "python": "3.9.19 (main, Apr  4 2024, 16:56:15) \n[GCC 13.1.0]",
+    "torch": "2.6.0+cu124",
+    "source": "/scratch/hatim1709/njord/runs/20261220-nils-final/nils",
+    "git_sha": {
+      "returncode": 0,
+      "stdout": "1527d0df91a553182b2799d6ac5726030a95d93f\n"
+    },
+    "git_branch": {
+      "returncode": 0,
+      "stdout": "nils\n"
+    },
+    "git_status": {
+      "returncode": 0,
+      "stdout": ""
+    },
+    "reference_workload_file": "/scratch/hatim1709/njord/runs/20261220-nils-final/project-main/experiments/reference_workload.py",
+    "project_git_sha": {
+      "returncode": 0,
+      "stdout": "8923e394f15ffd9ef70188d50640483482260a80\n"
+    },
+    "project_git_status": {
+      "returncode": 0,
+      "stdout": ""
+    },
+    "gpu": {
+      "returncode": 0,
+      "stdout": "name, memory.total [MiB], driver_version\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\n"
+    },
+    "hostname": "piora2"
+  }
+}

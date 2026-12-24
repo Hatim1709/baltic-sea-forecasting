@@ -1,0 +1,2 @@
+pid, process_name, used_gpu_memory [MiB]
+3078079, /scratch/zyi/codeSpace/Decoupled-Transformers/.cache/stage2/venv/bin/python, 14038 MiB

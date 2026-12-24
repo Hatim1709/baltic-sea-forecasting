@@ -1,0 +1,2 @@
+pid, process_name, used_gpu_memory [MiB]
+1094460, /scratch/sherrman/eth/hs26/isl/module03/.venv/bin/python, 2336 MiB

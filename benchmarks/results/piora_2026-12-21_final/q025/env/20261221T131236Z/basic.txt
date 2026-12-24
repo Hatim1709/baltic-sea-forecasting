@@ -1,0 +1,5 @@
+date: 2026-12-21T13:12:37Z
+host: piora1
+slurm job: 108174
+user: hatim1709
+python: Python 3.9.19 (/home/hatim1709/.venvs/njord-learning/bin/python)

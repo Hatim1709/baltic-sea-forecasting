@@ -1,0 +1,3 @@
+Result: same workload as the reference.
+Checkpointing is set by --ckpt_policy (not --grad_checkpointing); every launch is audited with the event counters.
+--non_deterministic is a study setting and left out of this comparison; the reference runs are deterministic, so ratios to them are NOT like for like.

@@ -1,0 +1,456 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+[rank: 0] Seed set to 42
+/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/datastore/mdp.py:196: UserWarning: no state data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/datastore/mdp.py:196: UserWarning: no static data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/datastore/mdp.py:196: UserWarning: no mask data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Using bfloat16 Automatic Mixed Precision (AMP)
+GPU available: True (cuda), used: True
+TPU available: False, using: 0 TPU cores
+wandb: WARNING The anonymous setting has no effect and will be removed in a future version.
+wandb: WARNING `resume` will be ignored since W&B syncing is set to `offline`. Starting a new run with run id 0pk2b3sj.
+wandb: Tracking run with wandb version 0.26.1
+wandb: W&B syncing is set to `offline` in this directory. Run `wandb online` or set WANDB_MODE=online to enable cloud syncing.
+wandb: Run data is saved locally in wandb/offline-run-20261220_105740-0pk2b3sj
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/google/auth/__init__.py:54: FutureWarning: You are using a Python version 3.9 past its end of life. Google will update google-auth with critical bug fixes on a best-effort basis, but not with any other fixes or features. Please upgrade your Python version, and then update google-auth.
+  warnings.warn(eol_message.format("3.9"), FutureWarning)
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/google/oauth2/__init__.py:40: FutureWarning: You are using a Python version 3.9 past its end of life. Google will update google-auth with critical bug fixes on a best-effort basis, but not with any other fixes or features. Please upgrade your Python version, and then update google-auth.
+  warnings.warn(eol_message.format("3.9"), FutureWarning)
+Initializing distributed: GLOBAL_RANK: 0, MEMBER: 1/1
+----------------------------------------------------------------------------------------------------
+distributed_backend=nccl
+All distributed processes registered. Starting with 1 processes
+----------------------------------------------------------------------------------------------------
+
+LOCAL_RANK: 0 - CUDA_VISIBLE_DEVICES: [1]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/utilities/model_summary/model_summary.py:242: Precision bf16-mixed is not supported by the model summary.  Estimated model size in MB will not be accurate. Using 32 bits instead.
+The loaded datastore contains the following features:
+ state   : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+ forcing : day_of_year_sin day_of_year_cos
+ static  : deptho mdt sin_lon cos_lon sin_lat cos_lat coast_dist
+ mask    : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+The loaded datastore contains the following features:
+ forcing : sotemair sowinu10 sowinv10 sosudosw sosudolw sowaprec sod2m somslpre
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+Using hidden_dim_grid=512, hidden_dim_mesh_nodes=512, hidden_dim_edge=256, hidden_dim=1024
+g2m_dim.shape: 4, m2g_dim.shape: 4
+GraphEFM, self.interior_dim=93, self.boundary_dim=None, self.atmosphere_dim=24, 
+Loaded hierarchical graph with structure:
+level 0 - 7193 nodes, 40638 same-level edges
+  0<->1
+ - 7193 up edges, 7193 down edges
+level 1 - 1812 nodes, 9860 same-level edges
+Loaded graph with 51353 nodes (42348 grid, 9005 mesh)
+HiGraphLatentEncoder hidden_dim: 1024, hidden_dim_grid: 512
+HiGraphLatentEncoder hidden_dim: 1024, hidden_dim_grid: 512
+torch.compile: 21 GNN layers compiled
+┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━┳━━━━━━━┓
+┃    ┃ Name                      ┃ Type               ┃ Params ┃ Mode  ┃ FLOPs ┃
+┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━╇━━━━━━━┩
+│ 0  │ m2m_edge_index            │ BufferList         │      0 │ train │     0 │
+│ 1  │ mesh_up_edge_index        │ BufferList         │      0 │ train │     0 │
+│ 2  │ mesh_down_edge_index      │ BufferList         │      0 │ train │     0 │
+│ 3  │ m2m_features              │ BufferList         │      0 │ train │     0 │
+│ 4  │ mesh_up_features          │ BufferList         │      0 │ train │     0 │
+│ 5  │ mesh_down_features        │ BufferList         │      0 │ train │     0 │
+│ 6  │ mesh_static_features      │ BufferList         │      0 │ train │     0 │
+│ 7  │ interior_embedder         │ MLP                │  311 K │ train │     0 │
+│ 8  │ interior_current_embedder │ MLP                │  326 K │ train │     0 │
+│ 9  │ g2m_embedder              │ MLP                │ 67.6 K │ train │     0 │
+│ 10 │ m2g_embedder              │ MLP                │ 67.6 K │ train │     0 │
+│ 11 │ mesh_embedders            │ ModuleList         │  1.3 M │ train │     0 │
+│ 12 │ mesh_up_embedders         │ ModuleList         │  1.1 M │ train │     0 │
+│ 13 │ mesh_down_embedders       │ ModuleList         │  1.1 M │ train │     0 │
+│ 14 │ m2m_embedders             │ ModuleList         │  2.1 M │ train │     0 │
+│ 15 │ prior_model               │ HiGraphLatentEnco… │ 25.3 M │ train │     0 │
+│ 16 │ encoder                   │ HiGraphLatentEnco… │ 25.4 M │ train │     0 │
+│ 17 │ decoder                   │ HiGraphLatentDeco… │ 87.2 M │ train │     0 │
+└────┴───────────────────────────┴────────────────────┴────────┴───────┴───────┘
+Trainable params: 144 M                                                         
+Non-trainable params: 0                                                         
+Total params: 144 M                                                             
+Total estimated model params size (MB): 576                                     
+Modules in train mode: 365                                                      
+Modules in eval mode: 0                                                         
+Total FLOPs: 0                                                                  
+SLURM auto-requeueing enabled. Setting signal handlers.
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Gradient checkpointing active: True
+Checkpoint policy: latent
+Measurements CSV: step-measurements-1797760660071595292.csv
+Epoch 0/4                                       0/5 0:00:14 • -:--:-- 0.00it/s 
+2026-12-20 10:58:04.972 | ERROR    | __main__:<module>:1916 - An error has been caught in function '<module>', process 'MainProcess' (1359758), thread 'MainThread' (23456247742464):
+Traceback (most recent call last):
+
+  File "/cm/local/apps/python3/lib/python3.9/runpy.py", line 197, in _run_module_as_main
+    return _run_code(code, main_globals, None,
+           │         │     └ {'__name__': '__main__', '__doc__': None, '__package__': 'neural_lam', '__loader__': <_frozen_importlib_external.SourceFileLo...
+           │         └ <code object <module> at 0x155474c1d500, file "/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/train_model....
+           └ <function _run_code at 0x1555545fdca0>
+  File "/cm/local/apps/python3/lib/python3.9/runpy.py", line 87, in _run_code
+    exec(code, run_globals)
+         │     └ {'__name__': '__main__', '__doc__': None, '__package__': 'neural_lam', '__loader__': <_frozen_importlib_external.SourceFileLo...
+         └ <code object <module> at 0x155474c1d500, file "/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/train_model....
+
+> File "/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/train_model.py", line 1916, in <module>
+    main()
+    └ <function main at 0x155474c27160>
+
+  File "/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/train_model.py", line 1907, in main
+    trainer.fit(
+    │       └ <function Trainer.fit at 0x15546805f040>
+    └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/trainer.py", line 584, in fit
+    call._call_and_handle_interrupt(
+    │    └ <function _call_and_handle_interrupt at 0x1554681b0160>
+    └ <module 'pytorch_lightning.trainer.call' from '/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_ligh...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/call.py", line 48, in _call_and_handle_interrupt
+    return trainer.strategy.launcher.launch(trainer_fn, *args, trainer=trainer, **kwargs)
+           │       │                        │            │             │          └ {}
+           │       │                        │            │             └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+           │       │                        │            └ (GraphEFM(
+           │       │                        │                (m2m_edge_index): BufferList()
+           │       │                        │                (mesh_up_edge_index): BufferList()
+           │       │                        │                (mesh_down_edge_index): BufferList()
+           │       │                        │                (m2...
+           │       │                        └ <bound method Trainer._fit_impl of <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>>
+           │       └ <property object at 0x15546805bc70>
+           └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/strategies/launchers/subprocess_script.py", line 105, in launch
+    return function(*args, **kwargs)
+           │         │       └ {}
+           │         └ (GraphEFM(
+           │             (m2m_edge_index): BufferList()
+           │             (mesh_up_edge_index): BufferList()
+           │             (mesh_down_edge_index): BufferList()
+           │             (m2...
+           └ <bound method Trainer._fit_impl of <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/trainer.py", line 630, in _fit_impl
+    self._run(model, ckpt_path=ckpt_path, weights_only=weights_only)
+    │    │    │                │                       └ False
+    │    │    │                └ None
+    │    │    └ GraphEFM(
+    │    │        (m2m_edge_index): BufferList()
+    │    │        (mesh_up_edge_index): BufferList()
+    │    │        (mesh_down_edge_index): BufferList()
+    │    │        (m2m...
+    │    └ <function Trainer._run at 0x15546805f4c0>
+    └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/trainer.py", line 1079, in _run
+    results = self._run_stage()
+              │    └ <function Trainer._run_stage at 0x15546805f5e0>
+              └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/trainer.py", line 1123, in _run_stage
+    self.fit_loop.run()
+    │    │        └ <function _FitLoop.run at 0x15546808dc10>
+    │    └ <pytorch_lightning.loops.fit_loop._FitLoop object at 0x15543414a880>
+    └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/fit_loop.py", line 217, in run
+    self.advance()
+    │    └ <function _FitLoop.advance at 0x155468090280>
+    └ <pytorch_lightning.loops.fit_loop._FitLoop object at 0x15543414a880>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/fit_loop.py", line 465, in advance
+    self.epoch_loop.run(self._data_fetcher)
+    │    │          │   │    └ None
+    │    │          │   └ <pytorch_lightning.loops.fit_loop._FitLoop object at 0x15543414a880>
+    │    │          └ <function _TrainingEpochLoop.run at 0x1554681084c0>
+    │    └ <pytorch_lightning.loops.training_epoch_loop._TrainingEpochLoop object at 0x15543414a8b0>
+    └ <pytorch_lightning.loops.fit_loop._FitLoop object at 0x15543414a880>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/training_epoch_loop.py", line 153, in run
+    self.advance(data_fetcher)
+    │    │       └ <pytorch_lightning.loops.fetchers._PrefetchDataFetcher object at 0x15542c085cd0>
+    │    └ <function _TrainingEpochLoop.advance at 0x155468108a60>
+    └ <pytorch_lightning.loops.training_epoch_loop._TrainingEpochLoop object at 0x15543414a8b0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/training_epoch_loop.py", line 352, in advance
+    batch_output = self.automatic_optimization.run(trainer.optimizers[0], batch_idx, kwargs)
+                   │    │                      │   │       │              │          └ OrderedDict([('batch', [tensor([[[[-2.0534e+00, -4.1475e-01, -3.9571e-01,  ...,  5.0618e-01,
+                   │    │                      │   │       │              │                        1.4597e-01,  0.0000e...
+                   │    │                      │   │       │              └ 0
+                   │    │                      │   │       └ <property object at 0x155468063090>
+                   │    │                      │   └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+                   │    │                      └ <function _AutomaticOptimization.run at 0x1554681071f0>
+                   │    └ <pytorch_lightning.loops.optimization.automatic._AutomaticOptimization object at 0x155434157670>
+                   └ <pytorch_lightning.loops.training_epoch_loop._TrainingEpochLoop object at 0x15543414a8b0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/optimization/automatic.py", line 192, in run
+    self._optimizer_step(batch_idx, closure)
+    │    │               │          └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+    │    │               └ 0
+    │    └ <function _AutomaticOptimization._optimizer_step at 0x1554681074c0>
+    └ <pytorch_lightning.loops.optimization.automatic._AutomaticOptimization object at 0x155434157670>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/optimization/automatic.py", line 270, in _optimizer_step
+    call._call_lightning_module_hook(
+    │    └ <function _call_lightning_module_hook at 0x1554681c91f0>
+    └ <module 'pytorch_lightning.trainer.call' from '/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_ligh...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/call.py", line 177, in _call_lightning_module_hook
+    output = fn(*args, **kwargs)
+             │   │       └ {}
+             │   └ (0, 0, LightningAdamW (
+             │     Parameter Group 0
+             │         amsgrad: False
+             │         betas: (0.9, 0.95)
+             │         capturable: False
+             │         differentiable:...
+             └ <bound method LightningModule.optimizer_step of GraphEFM(
+                 (m2m_edge_index): BufferList()
+                 (mesh_up_edge_index): BufferList...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/core/module.py", line 1368, in optimizer_step
+    optimizer.step(closure=optimizer_closure)
+    │         │            └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+    │         └ <function LightningOptimizer.step at 0x15546825bee0>
+    └ LightningAdamW (
+      Parameter Group 0
+          amsgrad: False
+          betas: (0.9, 0.95)
+          capturable: False
+          differentiable: False
+      ...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/core/optimizer.py", line 154, in step
+    step_output = self._strategy.optimizer_step(self._optimizer, closure, **kwargs)
+                  │    │                        │    │           │          └ {}
+                  │    │                        │    │           └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+                  │    │                        │    └ AdamW (
+                  │    │                        │      Parameter Group 0
+                  │    │                        │          amsgrad: False
+                  │    │                        │          betas: (0.9, 0.95)
+                  │    │                        │          capturable: False
+                  │    │                        │          differentiable: False
+                  │    │                        │          eps: ...
+                  │    │                        └ LightningAdamW (
+                  │    │                          Parameter Group 0
+                  │    │                              amsgrad: False
+                  │    │                              betas: (0.9, 0.95)
+                  │    │                              capturable: False
+                  │    │                              differentiable: False
+                  │    │                          ...
+                  │    └ <weakproxy at 0x15542c089db0 to DDPStrategy at 0x15543414a340>
+                  └ LightningAdamW (
+                    Parameter Group 0
+                        amsgrad: False
+                        betas: (0.9, 0.95)
+                        capturable: False
+                        differentiable: False
+                    ...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/strategies/ddp.py", line 274, in optimizer_step
+    optimizer_output = super().optimizer_step(optimizer, closure, model, **kwargs)
+                                              │          │        │        └ {}
+                                              │          │        └ None
+                                              │          └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+                                              └ AdamW (
+                                                Parameter Group 0
+                                                    amsgrad: False
+                                                    betas: (0.9, 0.95)
+                                                    capturable: False
+                                                    differentiable: False
+                                                    eps: ...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/strategies/strategy.py", line 239, in optimizer_step
+    return self.precision_plugin.optimizer_step(optimizer, model=model, closure=closure, **kwargs)
+           │    │                               │                │              │          └ {}
+           │    │                               │                │              └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+           │    │                               │                └ GraphEFM(
+           │    │                               │                    (m2m_edge_index): BufferList()
+           │    │                               │                    (mesh_up_edge_index): BufferList()
+           │    │                               │                    (mesh_down_edge_index): BufferList()
+           │    │                               │                    (m2m...
+           │    │                               └ AdamW (
+           │    │                                 Parameter Group 0
+           │    │                                     amsgrad: False
+           │    │                                     betas: (0.9, 0.95)
+           │    │                                     capturable: False
+           │    │                                     differentiable: False
+           │    │                                     eps: ...
+           │    └ <property object at 0x15546816f3b0>
+           └ <pytorch_lightning.strategies.ddp.DDPStrategy object at 0x15543414a340>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/plugins/precision/amp.py", line 76, in optimizer_step
+    return super().optimizer_step(optimizer, model=model, closure=closure, **kwargs)
+                                  │                │              │          └ {}
+                                  │                │              └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+                                  │                └ GraphEFM(
+                                  │                    (m2m_edge_index): BufferList()
+                                  │                    (mesh_up_edge_index): BufferList()
+                                  │                    (mesh_down_edge_index): BufferList()
+                                  │                    (m2m...
+                                  └ AdamW (
+                                    Parameter Group 0
+                                        amsgrad: False
+                                        betas: (0.9, 0.95)
+                                        capturable: False
+                                        differentiable: False
+                                        eps: ...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/plugins/precision/precision.py", line 123, in optimizer_step
+    return optimizer.step(closure=closure, **kwargs)
+           │         │            │          └ {}
+           │         │            └ functools.partial(<bound method Precision._wrap_closure of <pytorch_lightning.plugins.precision.amp.MixedPrecision object at ...
+           │         └ <function AdamW.step at 0x1554340645e0>
+           └ AdamW (
+             Parameter Group 0
+                 amsgrad: False
+                 betas: (0.9, 0.95)
+                 capturable: False
+                 differentiable: False
+                 eps: ...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/optim/lr_scheduler.py", line 140, in wrapper
+    return func.__get__(opt, opt.__class__)(*args, **kwargs)
+           │    │       │    │   │           │       └ {'closure': functools.partial(<bound method Precision._wrap_closure of <pytorch_lightning.plugins.precision.amp.MixedPrecisio...
+           │    │       │    │   │           └ ()
+           │    │       │    │   └ <attribute '__class__' of 'object' objects>
+           │    │       │    └ AdamW (
+           │    │       │      Parameter Group 0
+           │    │       │          amsgrad: False
+           │    │       │          betas: (0.9, 0.95)
+           │    │       │          capturable: False
+           │    │       │          differentiable: False
+           │    │       │          eps: ...
+           │    │       └ AdamW (
+           │    │         Parameter Group 0
+           │    │             amsgrad: False
+           │    │             betas: (0.9, 0.95)
+           │    │             capturable: False
+           │    │             differentiable: False
+           │    │             eps: ...
+           │    └ <slot wrapper '__get__' of 'function' objects>
+           └ <function AdamW.step at 0x155474b543a0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/optim/optimizer.py", line 493, in wrapper
+    out = func(*args, **kwargs)
+          │     │       └ {'closure': functools.partial(<bound method Precision._wrap_closure of <pytorch_lightning.plugins.precision.amp.MixedPrecisio...
+          │     └ (AdamW (
+          │       Parameter Group 0
+          │           amsgrad: False
+          │           betas: (0.9, 0.95)
+          │           capturable: False
+          │           differentiable: False
+          │           eps:...
+          └ <function AdamW.step at 0x15548a401550>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/optim/optimizer.py", line 91, in _use_grad
+    ret = func(self, *args, **kwargs)
+          │    │      │       └ {'closure': functools.partial(<bound method Precision._wrap_closure of <pytorch_lightning.plugins.precision.amp.MixedPrecisio...
+          │    │      └ ()
+          │    └ AdamW (
+          │      Parameter Group 0
+          │          amsgrad: False
+          │          betas: (0.9, 0.95)
+          │          capturable: False
+          │          differentiable: False
+          │          eps: ...
+          └ <function AdamW.step at 0x15548a4014c0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/optim/adamw.py", line 220, in step
+    loss = closure()
+           └ functools.partial(<bound method Precision._wrap_closure of <pytorch_lightning.plugins.precision.amp.MixedPrecision object at ...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/plugins/precision/precision.py", line 109, in _wrap_closure
+    closure_result = closure()
+                     └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/optimization/automatic.py", line 146, in __call__
+    self._result = self.closure(*args, **kwargs)
+    │    │         │    │        │       └ {}
+    │    │         │    │        └ ()
+    │    │         │    └ <function Closure.closure at 0x155468107040>
+    │    │         └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+    │    └ None
+    └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/utils/_contextlib.py", line 116, in decorate_context
+    return func(*args, **kwargs)
+           │     │       └ {}
+           │     └ (<pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>,)
+           └ <function Closure.closure at 0x1554680f1ee0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/optimization/automatic.py", line 140, in closure
+    self._backward_fn(step_output.closure_loss)
+    │    │            │           └ tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>)
+    │    │            └ ClosureResult(closure_loss=tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>), loss=tensor(2.1112e+09, device='cuda:...
+    │    └ <function _AutomaticOptimization._make_backward_fn.<locals>.backward_fn at 0x1554589e8700>
+    └ <pytorch_lightning.loops.optimization.automatic.Closure object at 0x15542c02d2b0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/loops/optimization/automatic.py", line 241, in backward_fn
+    call._call_strategy_hook(self.trainer, "backward", loss, optimizer)
+    │    │                   │    │                    │     └ AdamW (
+    │    │                   │    │                    │       Parameter Group 0
+    │    │                   │    │                    │           amsgrad: False
+    │    │                   │    │                    │           betas: (0.9, 0.95)
+    │    │                   │    │                    │           capturable: False
+    │    │                   │    │                    │           differentiable: False
+    │    │                   │    │                    │           eps: ...
+    │    │                   │    │                    └ tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>)
+    │    │                   │    └ <pytorch_lightning.trainer.trainer.Trainer object at 0x155434062f40>
+    │    │                   └ <pytorch_lightning.loops.optimization.automatic._AutomaticOptimization object at 0x155434157670>
+    │    └ <function _call_strategy_hook at 0x1554681c95e0>
+    └ <module 'pytorch_lightning.trainer.call' from '/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_ligh...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/trainer/call.py", line 329, in _call_strategy_hook
+    output = fn(*args, **kwargs)
+             │   │       └ {}
+             │   └ (tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>), AdamW (
+             │     Parameter Group 0
+             │         amsgrad: False
+             │         betas: (0.9, 0...
+             └ <bound method Strategy.backward of <pytorch_lightning.strategies.ddp.DDPStrategy object at 0x15543414a340>>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/strategies/strategy.py", line 213, in backward
+    self.precision_plugin.backward(closure_loss, self.lightning_module, optimizer, *args, **kwargs)
+    │    │                         │             │    │                 │           │       └ {}
+    │    │                         │             │    │                 │           └ ()
+    │    │                         │             │    │                 └ AdamW (
+    │    │                         │             │    │                   Parameter Group 0
+    │    │                         │             │    │                       amsgrad: False
+    │    │                         │             │    │                       betas: (0.9, 0.95)
+    │    │                         │             │    │                       capturable: False
+    │    │                         │             │    │                       differentiable: False
+    │    │                         │             │    │                       eps: ...
+    │    │                         │             │    └ <property object at 0x1554686371d0>
+    │    │                         │             └ <pytorch_lightning.strategies.ddp.DDPStrategy object at 0x15543414a340>
+    │    │                         └ tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>)
+    │    └ <property object at 0x15546816f3b0>
+    └ <pytorch_lightning.strategies.ddp.DDPStrategy object at 0x15543414a340>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/plugins/precision/precision.py", line 73, in backward
+    model.backward(tensor, *args, **kwargs)
+    │     │        │        │       └ {}
+    │     │        │        └ ()
+    │     │        └ tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>)
+    │     └ <function LightningModule.backward at 0x155468072a60>
+    └ GraphEFM(
+        (m2m_edge_index): BufferList()
+        (mesh_up_edge_index): BufferList()
+        (mesh_down_edge_index): BufferList()
+        (m2m...
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/core/module.py", line 1137, in backward
+    loss.backward(*args, **kwargs)
+    │    │         │       └ {}
+    │    │         └ ()
+    │    └ <function Tensor.backward at 0x15548b663790>
+    └ tensor(2.1112e+09, device='cuda:0', grad_fn=<DivBackward0>)
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/_tensor.py", line 626, in backward
+    torch.autograd.backward(
+    │     │        └ <function backward at 0x15548acf4ee0>
+    │     └ <module 'torch.autograd' from '/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/autograd/__init__.py'>
+    └ <module 'torch' from '/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/__init__.py'>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/autograd/__init__.py", line 347, in backward
+    _engine_run_backward(
+    └ <function _engine_run_backward at 0x15548adf18b0>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/autograd/graph.py", line 823, in _engine_run_backward
+    return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass
+           │        │                 └ <method 'run_backward' of 'torch._C._EngineBase' objects>
+           │        └ <torch._C._EngineBase object at 0x15548b16c970>
+           └ <class 'torch.autograd.variable.Variable'>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/utils/checkpoint.py", line 1129, in unpack_hook
+    frame.check_recomputed_tensors_match(gid)
+    │     │                              └ 16
+    │     └ <function _CheckpointFrame.check_recomputed_tensors_match at 0x155481a2ca60>
+    └ <torch.utils.checkpoint._CheckpointFrame object at 0x155452b40490>
+  File "/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/utils/checkpoint.py", line 865, in check_recomputed_tensors_match
+    raise CheckpointError(
+          └ <class 'torch.utils.checkpoint.CheckpointError'>
+
+torch.utils.checkpoint.CheckpointError: torch.utils.checkpoint: A different number of tensors was saved during the original forward and recomputation.
+Number of tensors saved during forward: 566
+Number of tensors saved during recomputation: 484
+[1;34mwandb[0m: 
+[1;34mwandb[0m: You can sync this run to the cloud by running:
+[1;34mwandb[0m: [1mwandb sync wandb/offline-run-20261220_105740-0pk2b3sj[0m

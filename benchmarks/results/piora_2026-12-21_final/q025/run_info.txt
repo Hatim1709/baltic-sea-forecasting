@@ -1,0 +1,36 @@
+started   : 2026-12-20T09:00:17Z on piora1  (slurm job 106994)
+checkout  : /scratch/hatim1709/njord/runs/20261220-nils-final/nils
+branch    : nils
+commit    : 1527d0df91a553182b2799d6ac5726030a95d93f
+dirty     : 0 changed files
+study     : q025 (runner flags: --scale 0p25 --non_deterministic; timeout 2400 s per launch)
+stages    : env preflight t1_q
+launches  : 3 per variant, 20 measured updates, width 256
+output    : /scratch/hatim1709/njord/ckpt_q025
+started   : 2026-12-20T09:11:48Z on piora1  (slurm job 106997)
+checkout  : /scratch/hatim1709/njord/runs/20261220-nils-final/nils
+branch    : nils
+commit    : 1527d0df91a553182b2799d6ac5726030a95d93f
+dirty     : 0 changed files
+study     : q025 (runner flags: --scale 0p25 --non_deterministic; timeout 2400 s per launch)
+stages    : env preflight t1_q
+launches  : 3 per variant, 20 measured updates, width 256
+output    : /scratch/hatim1709/njord/ckpt_q025
+started   : 2026-12-21T13:12:36Z on piora1  (slurm job 108174)
+checkout  : /scratch/hatim1709/njord/runs/20261220-nils-final/nils
+branch    : nils
+commit    : 1527d0df91a553182b2799d6ac5726030a95d93f
+dirty     : 0 changed files
+study     : q025 (runner flags: --scale 0p25 --non_deterministic; timeout 2400 s per launch)
+stages    : env preflight t1_q
+launches  : 3 per variant, 20 measured updates, width 256
+output    : /scratch/hatim1709/njord/ckpt_q025
+started   : 2026-12-21T13:19:55Z on piora1  (slurm job 108175)
+checkout  : /scratch/hatim1709/njord/runs/20261220-nils-final/nils
+branch    : nils
+commit    : 1527d0df91a553182b2799d6ac5726030a95d93f
+dirty     : 0 changed files
+study     : q025 (runner flags: --scale 0p25 --non_deterministic; timeout 2400 s per launch)
+stages    : t2_q collect
+launches  : 3 per variant, 20 measured updates, width 256
+output    : /scratch/hatim1709/njord/ckpt_q025

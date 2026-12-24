@@ -1,0 +1,12 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+[OK  ] python 3.9.19 (/home/hatim1709/.venvs/njord-learning/bin/python)
+[OK  ] checkpoint policies found (/scratch/hatim1709/njord/runs/20261220-nils-final/nils/neural_lam/checkpointing.py)
+[OK  ] sample data found (/scratch/hatim1709/njord/sample_data/global_ocean_1.yaml)
+[OK  ] reference workload found (/scratch/hatim1709/njord/runs/20261220-nils-final/project-main/experiments/reference_workload.py)
+[OK  ] torch 2.6.0+cu124, CUDA 12.4
+[OK  ] GPU: NVIDIA A100 80GB PCIe, 79 GiB (reference GPU)
+[OK  ] torch.compile with activation_memory_budget works
+PREFLIGHT: all fine
