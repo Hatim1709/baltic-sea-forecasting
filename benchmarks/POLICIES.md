@@ -170,10 +170,15 @@ point exists in the final Pareto plot.
 DistributedDataParallel on one GPU too. In its forward pass `torch.compile` splits
 a graph at DDP's gradient buckets, in a checkpoint's recomputation it does not,
 so the two saved different tensors. `compile_layers` now switches the splitting
-off. With it off, `unroll`, `internal`, `latent`, `unroll+internal` and
-`latent+internal` train compiled on the A100 with torch 2.6 (5 updates each,
-0.25 degree); the guard refuses the selective policies only. The launches of the
-final study ran before the fix and were not repeated. torch 2.8 was not retested.
+off. With it off, `unroll`, `internal` and `latent` train compiled on the A100 with
+torch 2.6, with constant memory. torch 2.8 was not retested.
+
+**Compiled nested policies (`unroll+internal`, `latent+internal`) keep memory on one
+GPU:** 18, 28, 38, 47, 57 GiB in the first five updates of `latent+internal` at 0.25
+degree. It also happens without DDP, without the inductor backend and in FP32, and a
+garbage collection does not free it (Piora jobs 113274 and 113353); the cause is not
+known. In graph-parallel training on 4 GPUs the peak is constant over 25 updates. The
+guard refuses them without `--graph_parallel_gpus`, and the selective policies always.
 
 ## Which one to use
 
