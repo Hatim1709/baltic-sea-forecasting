@@ -30,14 +30,12 @@ on top of the pinned commit `288164d`.
       design; 40 points recomputed from the raw CSVs agree with the collected
       table. All missing results are compile + checkpointing (below).
       `tests/test_latent_split.py` still needs a machine with torch.
-- [ ] `--compile_layers` with checkpointing: FAILED on the A100 (torch 2.6) for
-      every checkpointing policy including `unroll` and `internal`
-      (`CheckpointError`, different number of saved tensors, 127 launches);
-      only `off+compile` works. Passed on the student cluster (torch 2.8) for
-      `unroll`, `internal`, `latent`. Not pursued (no time); the report should
-      state it as a limitation. A candidate repair (compile the function that
-      calls `checkpoint`) is untested, and the start-up guard still allows the
-      plain combinations.
+- [x] `--compile_layers` with checkpointing: failed on the A100 (torch 2.6) for
+      every checkpointing policy in the final study (`CheckpointError`, 127
+      launches). Cause: `torch.compile`'s graph splitting inside DDP; fixed on
+      24 December, see `POLICIES.md`. Selective policies stay refused.
+- [ ] Repeat the compiled launches of the final study with the fix (they are
+      missing in the Pareto plot), and check torch 2.8.
 - [ ] Small follow-ups from the final study: the "Failed, no result" line of
       `nondet/plots/pareto.png` overlaps the panels (wrap it); three points
       miss the 5% precision target (T=1 `latent`, T=1 `unroll+selective`, T=2

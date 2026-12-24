@@ -166,6 +166,15 @@ possible reason, not tested. The start-up guard (`compile_conflict`) still
 allows the plain combinations; it was not changed. No compiled checkpointing
 point exists in the final Pareto plot.
 
+**Update, 24 December:** the cause is found and fixed. Lightning wraps the model in
+DistributedDataParallel on one GPU too. In its forward pass `torch.compile` splits
+a graph at DDP's gradient buckets, in a checkpoint's recomputation it does not,
+so the two saved different tensors. `compile_layers` now switches the splitting
+off. With it off, `unroll`, `internal`, `latent`, `unroll+internal` and
+`latent+internal` train compiled on the A100 with torch 2.6 (5 updates each,
+0.25 degree); the guard refuses the selective policies only. The launches of the
+final study ran before the fix and were not repeated. torch 2.8 was not retested.
+
 ## Which one to use
 
 | situation | use |

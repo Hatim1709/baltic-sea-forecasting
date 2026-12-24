@@ -187,6 +187,9 @@ are `--compile_layers` with a checkpointing policy (`CheckpointError`); only
 check: 40 points recomputed from the raw step CSVs match `pareto_points.csv`.
 Open points (plot layout, precision, drift) are in `ROADMAP.md`.
 
+The cause of these failures was found and fixed on 24 December (`POLICIES.md`,
+`--compile_layers`); the compiled launches were not repeated.
+
 ## Final study (2026-12-19): non-deterministic, all policies, compile, 0.25 degree
 
 The first study ran with deterministic algorithms forced on (about 4x slower
