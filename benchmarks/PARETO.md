@@ -355,6 +355,11 @@ of the simple compiled policies (a view instead of the tensor). In 3 alternating
 T=2 the fixed version took 3 % longer (`internal` 458 against 444 ms, `latent` 514 against
 501 ms), within the spread between launches of up to 10 %.
 
+**Result (2026-12-25): `results/piora_2026-12-24_compiled/README.md`.** All 501 + 180
+launches completed. The rule holds for all 35 compiled points. Two expectations were
+wrong: compiling saves more than expected (time ratio 0.63 to 0.80), and the eager times
+at T=1 and T=2 are up to 10 % below the first run.
+
 ## Disk space and what is stored (2026-12-21)
 
 **What went wrong.** Each launch runs `train_model`, which by default writes

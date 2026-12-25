@@ -42,6 +42,8 @@ pareto_table.csv with the numbers behind the plot.
 # Standard library
 import argparse
 import csv
+import functools
+import random
 import re
 import sys
 import textwrap
@@ -223,86 +225,151 @@ def _round(value, digits):
 # ---------------------------------------------------------------- drawing
 
 
-def _place_labels(ax, fig, items):
-    """
-    Greedy label placement: for each point try eight directions at growing
-    distances and keep the first free one (else the one that overlaps the
-    fewest placed labels and markers). Labels that had to move away from their
-    point get a thin leader line.
-    items: [(x, y, text)] in data coordinates.
-    """
-    fig.canvas.draw()
-    renderer = fig.canvas.get_renderer()
-    near = [
-        (8, 6, "left", "bottom"),
-        (8, -6, "left", "top"),
-        (-8, 6, "right", "bottom"),
-        (-8, -6, "right", "top"),
-        (0, 10, "center", "bottom"),
-        (0, -10, "center", "top"),
-        (10, 0, "left", "center"),
-        (-10, 0, "right", "center"),
-    ]
-    candidates = [
-        (dx * far, dy * far, ha, va)
-        for far in (1, 2, 3, 4.5, 6, 8)
-        for dx, dy, ha, va in near
-    ]
-    marker_boxes = []
-    for x, y, _ in items:
-        px, py = ax.transData.transform((x, y))
-        marker_boxes.append((px - 6, py - 6, px + 6, py + 6))
-    placed = []
+def _hits(line, box):
+    """Does the line (x0, y0, x1, y1) pass through the box?"""
+    x0, y0, x1, y1 = line
+    return any(
+        box[0] <= x0 + t * (x1 - x0) <= box[2]
+        and box[1] <= y0 + t * (y1 - y0) <= box[3]
+        for t in (i / 20 for i in range(21))
+    )
 
-    def overlap(a, b):
-        return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
 
-    for x, y, text in items:
-        best = None
-        for dx, dy, ha, va in candidates:
-            label = ax.annotate(
-                text,
-                (x, y),
-                xytext=(dx, dy),
-                textcoords="offset points",
-                ha=ha,
-                va=va,
-                fontsize=8.5,
-                color=INK,
-            )
-            box = label.get_window_extent(renderer)
-            rect = (box.x0, box.y0, box.x1, box.y1)
-            axes_box = ax.get_window_extent(renderer)
-            outside = (
+def _label_options(box, size, others, axes_box, scale):
+    """
+    Possible places of one label: list of (cost, offset, label box, line).
+    `line` is the leader line of a label that is not next to its marker.
+    """
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    width, height = size
+    near = [(8, 6), (8, -6), (-8, 6), (-8, -6), (0, 10), (0, -10), (10, 0)]
+    near.append((-10, 0))
+    options = []
+    for far in (1, 2, 3, 4.5, 6, 8, 10):
+        for dx, dy in near:
+            dx, dy = dx * far, dy * far
+            left = cx + dx * scale - width * (0.5 if dx == 0 else dx < 0)
+            low = cy + dy * scale - height * (0.5 if dy == 0 else dy < 0)
+            rect = (left, low, left + width, low + height)
+            line = None
+            cost = 0.25 * far
+            if (
                 rect[0] < axes_box.x0
                 or rect[2] > axes_box.x1
                 or rect[1] < axes_box.y0
                 or rect[3] > axes_box.y1
-            )
-            cost = 100 * outside + sum(
-                overlap(rect, other) for other in placed + marker_boxes
-            )
-            label.remove()
-            if best is None or cost < best[0]:
-                best = (cost, dx, dy, ha, va, rect)
-            if cost == 0:
+            ):
+                cost += 100
+            cost += 6 * sum(_overlap(rect, other) for other in others)
+            if far == 1:
+                # Closer to its own point than to any other one, otherwise
+                # two neighbours look swapped
+                own = _gap(rect, cx, cy)
+                cost += 4 * any(
+                    _gap(rect, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2) < 1.3 * own
+                    for o in others
+                )
+            else:
+                line = (
+                    cx,
+                    cy,
+                    min(max(cx, rect[0]), rect[2]),
+                    min(max(cy, rect[1]), rect[3]),
+                )
+                cost += 0.5 + 4 * sum(_hits(line, other) for other in others)
+            options.append((cost, (dx, dy), rect, line))
+    return options
+
+
+def _overlap(a, b):
+    return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+
+
+def _gap(rect, x, y):
+    return (
+        max(rect[0] - x, 0, x - rect[2]) ** 2
+        + max(rect[1] - y, 0, y - rect[3]) ** 2
+    ) ** 0.5
+
+
+def _place_labels(ax, fig, items):
+    """
+    Place the labels so that they overlap neither each other nor a marker and
+    can be matched to their point. Starting from several random orders, each
+    label in turn moves to its best place given the others, until nothing
+    improves; the best start wins (fixed seed). Labels away from their point
+    get a thin leader line. items: [(x, y, text)] in data coordinates.
+    """
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    scale = fig.dpi / 72  # points to pixels
+    style = {"fontsize": 8.5, "color": INK}
+    boxes, sizes = [], []
+    for x, y, text in items:
+        px, py = ax.transData.transform((x, y))
+        half = 5 * scale
+        boxes.append((px - half, py - half, px + half, py + half))
+        label = ax.annotate(text, (x, y), **style)
+        extent = label.get_window_extent(renderer)
+        sizes.append((extent.width, extent.height))
+        label.remove()
+    axes_box = ax.get_window_extent(renderer)
+    options = [
+        _label_options(box, size, boxes[:i] + boxes[i + 1 :], axes_box, scale)
+        for i, (box, size) in enumerate(zip(boxes, sizes))
+    ]
+
+    @functools.lru_cache(maxsize=None)
+    def pair_cost(i, a, j, b):
+        _, _, rect_a, line_a = options[i][a]
+        _, _, rect_b, line_b = options[j][b]
+        return (
+            8 * _overlap(rect_a, rect_b)
+            + (3 * _hits(line_a, rect_b) if line_a else 0)
+            + (3 * _hits(line_b, rect_a) if line_b else 0)
+        )
+
+    def cost_of(i, a, choice):
+        return options[i][a][0] + sum(
+            pair_cost(i, a, j, b) if i < j else pair_cost(j, b, i, a)
+            for j, b in enumerate(choice)
+            if j != i
+        )
+
+    def total(choice):
+        single = sum(options[i][a][0] for i, a in enumerate(choice))
+        with_pairs = sum(cost_of(i, a, choice) for i, a in enumerate(choice))
+        return (single + with_pairs) / 2
+
+    rng = random.Random(0)
+    best = None
+    for _ in range(12):
+        choice = [rng.randrange(8) for _ in items]
+        for _ in range(20):
+            before = list(choice)
+            for i in rng.sample(range(len(items)), len(items)):
+                choice[i] = min(
+                    range(len(options[i])), key=lambda a: cost_of(i, a, choice)
+                )
+            if choice == before:
                 break
-        _, dx, dy, ha, va, rect = best
+        if best is None or total(choice) < total(best):
+            best = choice
+    for i, (x, y, text) in enumerate(items):
+        _, (dx, dy), _, line = options[i][best[i]]
         ax.annotate(
             text,
             (x, y),
             xytext=(dx, dy),
             textcoords="offset points",
-            ha=ha,
-            va=va,
-            fontsize=8.5,
-            color=INK,
+            ha="center" if dx == 0 else "left" if dx > 0 else "right",
+            va="center" if dy == 0 else "bottom" if dy > 0 else "top",
             zorder=6,
             arrowprops={"arrowstyle": "-", "color": GREY, "linewidth": 0.6}
-            if max(abs(dx), abs(dy)) > 10
+            if line
             else None,
+            **style,
         )
-        placed.append(rect)
 
 
 def draw_panel(ax, fig, steps, points, capacity_gib):

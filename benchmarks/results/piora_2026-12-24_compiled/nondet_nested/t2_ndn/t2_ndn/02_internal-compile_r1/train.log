@@ -1,0 +1,93 @@
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+[rank: 0] Seed set to 42
+/home/hatim1709/njord-pareto-compiled-20261224/runtime-nested/neural_lam/datastore/mdp.py:196: UserWarning: no state data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/hatim1709/njord-pareto-compiled-20261224/runtime-nested/neural_lam/datastore/mdp.py:196: UserWarning: no static data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/hatim1709/njord-pareto-compiled-20261224/runtime-nested/neural_lam/datastore/mdp.py:196: UserWarning: no mask data found in datastore
+  warnings.warn(f"no {category} data found in datastore")
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Using bfloat16 Automatic Mixed Precision (AMP)
+GPU available: True (cuda), used: True
+TPU available: False, using: 0 TPU cores
+wandb: WARNING The anonymous setting has no effect and will be removed in a future version.
+wandb: WARNING `resume` will be ignored since W&B syncing is set to `offline`. Starting a new run with run id d94lt7wn.
+wandb: Tracking run with wandb version 0.26.1
+wandb: W&B syncing is set to `offline` in this directory. Run `wandb online` or set WANDB_MODE=online to enable cloud syncing.
+wandb: Run data is saved locally in wandb/offline-run-20261225_034518-d94lt7wn
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/google/auth/__init__.py:54: FutureWarning: You are using a Python version 3.9 past its end of life. Google will update google-auth with critical bug fixes on a best-effort basis, but not with any other fixes or features. Please upgrade your Python version, and then update google-auth.
+  warnings.warn(eol_message.format("3.9"), FutureWarning)
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/google/oauth2/__init__.py:40: FutureWarning: You are using a Python version 3.9 past its end of life. Google will update google-auth with critical bug fixes on a best-effort basis, but not with any other fixes or features. Please upgrade your Python version, and then update google-auth.
+  warnings.warn(eol_message.format("3.9"), FutureWarning)
+Initializing distributed: GLOBAL_RANK: 0, MEMBER: 1/1
+----------------------------------------------------------------------------------------------------
+distributed_backend=nccl
+All distributed processes registered. Starting with 1 processes
+----------------------------------------------------------------------------------------------------
+
+LOCAL_RANK: 0 - CUDA_VISIBLE_DEVICES: [1]
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/pytorch_lightning/utilities/model_summary/model_summary.py:242: Precision bf16-mixed is not supported by the model summary.  Estimated model size in MB will not be accurate. Using 32 bits instead.
+The loaded datastore contains the following features:
+ state   : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+ forcing : day_of_year_sin day_of_year_cos
+ static  : deptho mdt sin_lon cos_lon sin_lat cos_lat coast_dist
+ mask    : zos siconc sithick thetao_0m thetao_47m thetao_92m thetao_222m thetao_318m thetao_541m so_0m so_47m so_92m so_222m so_318m so_541m uo_0m uo_47m uo_92m uo_222m uo_318m uo_541m vo_0m vo_47m vo_92m vo_222m vo_318m vo_541m
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+The loaded datastore contains the following features:
+ forcing : sotemair sowinu10 sowinv10 sosudosw sosudolw sowaprec sod2m somslpre
+With the following splits (over time):
+ train   : 2023-01-01T00:00 to 2023-01-14T00:00
+ val     : 2023-01-15T00:00 to 2023-01-22T00:00
+ test    : 2023-01-23T00:00 to 2023-01-31T00:00
+Using hidden_dim_grid=512, hidden_dim_mesh_nodes=512, hidden_dim_edge=256, hidden_dim=1024
+g2m_dim.shape: 4, m2g_dim.shape: 4
+GraphEFM, self.interior_dim=93, self.boundary_dim=None, self.atmosphere_dim=24, 
+Loaded hierarchical graph with structure:
+level 0 - 7193 nodes, 40638 same-level edges
+  0<->1
+ - 7193 up edges, 7193 down edges
+level 1 - 1812 nodes, 9860 same-level edges
+Loaded graph with 51353 nodes (42348 grid, 9005 mesh)
+HiGraphLatentEncoder hidden_dim: 1024, hidden_dim_grid: 512
+HiGraphLatentEncoder hidden_dim: 1024, hidden_dim_grid: 512
+torch.compile: 21 GNN layers compiled
+┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━┳━━━━━━━┓
+┃    ┃ Name                      ┃ Type               ┃ Params ┃ Mode  ┃ FLOPs ┃
+┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━╇━━━━━━━┩
+│ 0  │ m2m_edge_index            │ BufferList         │      0 │ train │     0 │
+│ 1  │ mesh_up_edge_index        │ BufferList         │      0 │ train │     0 │
+│ 2  │ mesh_down_edge_index      │ BufferList         │      0 │ train │     0 │
+│ 3  │ m2m_features              │ BufferList         │      0 │ train │     0 │
+│ 4  │ mesh_up_features          │ BufferList         │      0 │ train │     0 │
+│ 5  │ mesh_down_features        │ BufferList         │      0 │ train │     0 │
+│ 6  │ mesh_static_features      │ BufferList         │      0 │ train │     0 │
+│ 7  │ interior_embedder         │ MLP                │  311 K │ train │     0 │
+│ 8  │ interior_current_embedder │ MLP                │  326 K │ train │     0 │
+│ 9  │ g2m_embedder              │ MLP                │ 67.6 K │ train │     0 │
+│ 10 │ m2g_embedder              │ MLP                │ 67.6 K │ train │     0 │
+│ 11 │ mesh_embedders            │ ModuleList         │  1.3 M │ train │     0 │
+│ 12 │ mesh_up_embedders         │ ModuleList         │  1.1 M │ train │     0 │
+│ 13 │ mesh_down_embedders       │ ModuleList         │  1.1 M │ train │     0 │
+│ 14 │ m2m_embedders             │ ModuleList         │  2.1 M │ train │     0 │
+│ 15 │ prior_model               │ HiGraphLatentEnco… │ 25.3 M │ train │     0 │
+│ 16 │ encoder                   │ HiGraphLatentEnco… │ 25.4 M │ train │     0 │
+│ 17 │ decoder                   │ HiGraphLatentDeco… │ 87.2 M │ train │     0 │
+└────┴───────────────────────────┴────────────────────┴────────┴───────┴───────┘
+Trainable params: 144 M                                                         
+Non-trainable params: 0                                                         
+Total params: 144 M                                                             
+Total estimated model params size (MB): 576                                     
+Modules in train mode: 365                                                      
+Modules in eval mode: 0                                                         
+Total FLOPs: 0                                                                  
+SLURM auto-requeueing enabled. Setting signal handlers.
+/home/hatim1709/.venvs/njord-learning/lib/python3.9/site-packages/torch/cuda/__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Gradient checkpointing active: False
+Checkpoint policy: internal
+Measurements CSV: step-measurements-1798166718722096047.csv
