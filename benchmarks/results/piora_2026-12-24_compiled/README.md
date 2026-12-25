@@ -36,11 +36,11 @@ One launch is a fresh process with 5 warm-up and 20 measured updates. Jobs 11335
 | --- | --- |
 | 1 degree, T=1 | `latent+internal` 317 ms / 7.4 GiB, `internal` 237 / 7.8, `off` 192 / 13.2 |
 | 1 degree, T=2 | `latent+internal` 609 / 7.9, `unroll+internal` 585 / 8.2, `internal` 466 / 11.4, `latent@k1` 443 / 13.2, `unroll@k1` 422 / 13.2, `off` 366 / 22.7 |
-| 1 degree, T=6 | `latent+internal` 1767 / 8.0, `unroll+internal` 1724 / 8.3, `latent` 1427 / 11.8, `unroll` 1341 / 13.2, `unroll@k5` 1296 / 13.3, `unroll@k3` 1200 / 32.4, `off` 1044 / 61.0 |
+| 1 degree, T=6 | `latent+internal` 1767 / 8.0, `unroll+internal` 1724 / 8.3, `latent` 1427 / 11.7, `unroll` 1341 / 13.2, `unroll@k5` 1296 / 13.3, `unroll@k3` 1200 / 32.3, `off` 1044 / 61.0 |
 | 0.25 degree, T=1 | `latent+internal` 679 / 15.1, `internal` 547 / 16.2, `off` 466 / 28.0 |
-| 0.25 degree, T=2 | `latent+internal` 1362 / 15.5, `unroll+internal` 1262 / 16.7, `latent` 1224 / 24.5, `internal` 1066 / 26.1, `off` 919 / 53.4 |
+| 0.25 degree, T=2 | `latent+internal` 1362 / 15.5, `unroll+internal` 1262 / 16.7, `latent` 1224 / 24.5, `internal` 1066 / 26.0, `off` 919 / 53.4 |
 
-For comparison, eager `off`: 242 ms / 14.6 GiB, 463 / 25.3, 1354 / 68.2 at 1 degree and 657 / 32.9, 1300 / 61.5 at 0.25 degree.
+For comparison, eager `off`: 242 ms / 14.6 GiB, 463 / 25.3, 1356 / 68.2 at 1 degree and 657 / 32.9, 1300 / 61.5 at 0.25 degree.
 
 - **Compiled `internal` is faster than eager `off` at 0.25 degree**, with less than half of its memory (T=2: 0.82 times the time, 0.42 times the memory).
 - **At 1 degree and T=6, compiled `unroll@k5` is as fast as eager `off`** (1296 against 1340 ms in the same session) with 13.3 instead of 68.2 GiB.
