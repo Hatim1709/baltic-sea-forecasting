@@ -1,0 +1,34 @@
+105 launches from 4 session file(s)
+DRIFT    T=1 latent+internal: second half of the launches +0.3% vs first half (check collection order)
+DRIFT    T=1 off: second half of the launches -0.2% vs first half (check collection order)
+DRIFT    T=1 unroll+internal: second half of the launches -1.5% vs first half (check collection order)
+DRIFT    T=2 internal+compile: second half of the launches +1.4% vs first half (check collection order)
+
+ T variant                     n                  time ms [95% CI]  peak MiB  status
+ 1 internal                    3         825.2 [823.0, 828.9]     21287  non_dominated
+ 1 internal+compile            6         546.7 [533.8, 561.0]     16614  -
+ 1 latent                      3         946.7 [926.5, 983.8]     29402  dominated
+ 1 latent+compile              3         610.9 [595.3, 619.6]     24787  -
+ 1 latent+internal             6        1093.7 [1091.4, 1096.3]     20179  non_dominated
+ 1 latent+internal+compile     3         678.6 [668.5, 684.5]     15506  -
+ 1 off                         6         657.3 [655.7, 658.3]     33704  non_dominated
+ 1 off+compile                 3         465.6 [463.2, 468.2]     28633  -
+ 1 selective                   3         813.8 [809.4, 816.7]     26736  non_dominated
+ 1 unroll                      3         885.2 [866.9, 920.6]     33618  dominated
+ 1 unroll+compile              3         560.4 [548.0, 583.4]     28549  -
+ 1 unroll+internal             6        1053.0 [1042.1, 1071.5]     21429  dominated
+ 1 unroll+internal+compile     3         661.5 [656.0, 669.8]     16753  -
+ 2 internal                    3        1643.4 [1640.2, 1645.9]     31342  non_dominated
+ 2 internal+compile            6        1066.0 [1052.0, 1080.7]     26672  -
+ 2 latent                      3        1833.7 [1811.1, 1845.6]     29718  non_dominated
+ 2 latent+compile              3        1223.7 [1190.5, 1242.7]     25107  -
+ 2 latent+internal             6        2175.0 [2159.2, 2193.4]     20551  non_dominated
+ 2 latent+internal+compile     3        1361.5 [1355.9, 1368.4]     15876  -
+ 2 latent@k1                   3        1551.8 [1549.1, 1553.5]     34162  dominated
+ 2 off                         6        1299.8 [1297.0, 1302.5]     63007  non_dominated
+ 2 off+compile                 3         918.7 [915.0, 922.6]     54655  -
+ 2 unroll                      3        1727.1 [1722.2, 1731.8]     33936  dominated
+ 2 unroll+compile              3        1133.6 [1119.5, 1147.9]     28870  -
+ 2 unroll+internal             6        2099.3 [2088.7, 2110.7]     21795  non_dominated
+ 2 unroll+internal+compile     3        1262.0 [1254.3, 1267.4]     17121  -
+ 2 unroll@k1                   3        1524.8 [1510.5, 1537.8]     34151  non_dominated

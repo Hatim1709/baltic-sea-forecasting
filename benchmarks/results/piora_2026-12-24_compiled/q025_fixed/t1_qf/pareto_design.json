@@ -1,0 +1,52 @@
+{
+  "width": 256,
+  "measured_updates_per_launch": 20,
+  "warmup_updates_per_launch": 5,
+  "launches_per_variant": 3,
+  "confidence": 0.95,
+  "bootstrap_draws": 10000,
+  "precision_target_relative_half_width": 0.05,
+  "analysis_seed": 2026121101,
+  "stages": {
+    "t1_qf": {
+      "steps": 1,
+      "seed": 20261224,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "latent",
+        "latent+internal",
+        "off+compile",
+        "unroll+compile",
+        "internal+compile",
+        "latent+compile"
+      ],
+      "purpose": "repeat with working compiled checkpointing: does one forecast step fit at 0.25 degree, and which policy makes it fit? (run this stage first)"
+    },
+    "t2_qf": {
+      "steps": 2,
+      "seed": 20261225,
+      "variants": [
+        "off",
+        "unroll",
+        "unroll@k1",
+        "internal",
+        "unroll+internal",
+        "latent",
+        "latent+internal",
+        "latent@k1",
+        "unroll+compile",
+        "latent+compile",
+        "off+compile",
+        "internal+compile"
+      ],
+      "purpose": "repeat with working compiled checkpointing: two-step rollout at 0.25 degree"
+    }
+  },
+  "study": "q025_fixed",
+  "runner_flags": "--scale 0p25 --non_deterministic",
+  "sha256": "da3868be3da88075031fc8ec36a0e077d35fa1b18870d879a2f79ee6c2871d28"
+}

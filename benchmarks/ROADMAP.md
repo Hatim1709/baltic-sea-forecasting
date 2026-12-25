@@ -34,10 +34,11 @@ on top of the pinned commit `288164d`.
       every checkpointing policy in the final study (`CheckpointError`, 127
       launches). Cause: `torch.compile`'s graph splitting inside DDP; fixed on
       24 December, see `POLICIES.md`. Selective policies stay refused.
-- [ ] Repeat the compiled launches of the final study with the fix (they are
-      missing in the Pareto plot), and check torch 2.8.
-- [ ] Small follow-ups from the final study: the "Failed, no result" line of
-      `nondet/plots/pareto.png` overlaps the panels (wrap it); three points
+- [x] Repeat the final study with the fix: 681 launches, all completed
+      (`results/piora_2026-12-24_compiled/`). Every compiled variant is faster
+      than its eager twin and needs less memory.
+- [ ] Compiled checkpointing with torch 2.8 (not tested with the fixes).
+- [ ] Small follow-ups from the final study: three points
       miss the 5% precision target (T=1 `latent`, T=1 `unroll+selective`, T=2
       `latent+selective`); drift of up to 13% between first and second half
       of the launches for some points (`collect_report.txt`), probably other

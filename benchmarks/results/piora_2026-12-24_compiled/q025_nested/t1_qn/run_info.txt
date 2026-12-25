@@ -1,0 +1,9 @@
+started   : 2026-12-25T00:50:03Z on piora1  (slurm job 113363)
+checkout  : /home/hatim1709/njord-pareto-compiled-20261224/runtime-nested
+branch    : exp/pareto-compiled
+commit    : 03e53e50da91bd04321a5760d44e5a7c0f471c9a
+dirty     : 0 changed files
+study     : q025_nested (runner flags: --scale 0p25 --non_deterministic; timeout 2400 s per launch)
+stages    : env preflight t1_qn
+launches  : 3 per variant, 20 measured updates, width 256
+output    : /scratch/hatim1709/njord/pareto-compiled-20261224/results/q025_nested/t1_qn

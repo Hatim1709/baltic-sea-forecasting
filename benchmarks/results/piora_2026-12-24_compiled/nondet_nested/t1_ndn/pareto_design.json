@@ -1,0 +1,54 @@
+{
+  "width": 1024,
+  "measured_updates_per_launch": 20,
+  "warmup_updates_per_launch": 5,
+  "launches_per_variant": 8,
+  "confidence": 0.95,
+  "bootstrap_draws": 10000,
+  "precision_target_relative_half_width": 0.05,
+  "analysis_seed": 2026121101,
+  "stages": {
+    "t6_ndn": {
+      "steps": 6,
+      "seed": 20261231,
+      "variants": [
+        "off",
+        "internal+compile",
+        "unroll+internal",
+        "latent+internal",
+        "unroll+internal+compile",
+        "latent+internal+compile"
+      ],
+      "purpose": "compiled nested policies against their eager twins"
+    },
+    "t2_ndn": {
+      "steps": 2,
+      "seed": 20261232,
+      "variants": [
+        "off",
+        "internal+compile",
+        "unroll+internal",
+        "latent+internal",
+        "unroll+internal+compile",
+        "latent+internal+compile"
+      ],
+      "purpose": "compiled nested policies against their eager twins"
+    },
+    "t1_ndn": {
+      "steps": 1,
+      "seed": 20261233,
+      "variants": [
+        "off",
+        "internal+compile",
+        "unroll+internal",
+        "latent+internal",
+        "unroll+internal+compile",
+        "latent+internal+compile"
+      ],
+      "purpose": "compiled nested policies against their eager twins"
+    }
+  },
+  "study": "nondet_nested",
+  "runner_flags": "--non_deterministic",
+  "sha256": "a7d288d4c8029940250997a6310aa975dd8b4125e86189add9e59534ffc63fa0"
+}

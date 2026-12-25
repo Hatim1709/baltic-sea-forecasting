@@ -495,7 +495,7 @@ def main(argv=None):
                         default=design.DEFAULT_LAUNCHES,
                         help="launches per variant the design asked for")
     parser.add_argument("--study", default="pareto",
-                        choices=list(design.STUDIES),
+                        choices=[*design.STUDIES, *design.COMBINED],
                         help="design the launches belong to (pareto_design.py)")
     args = parser.parse_args(argv)
 

@@ -1,0 +1,154 @@
+{
+  "args": {
+    "workdir": "/scratch/hatim1709/njord/pareto-compiled-20261224/work-t2_qn",
+    "output_dir": "ckpt_policy_runs",
+    "session_dir": "/scratch/hatim1709/njord/pareto-compiled-20261224/results/q025_nested/t2_qn/t2_qn",
+    "retry_failed": false,
+    "source": "/home/hatim1709/njord-pareto-compiled-20261224/runtime-nested",
+    "width": 256,
+    "scale": "0p25",
+    "data_dir": "/scratch/hatim1709/njord/data_0p25",
+    "non_deterministic": true,
+    "steps": 2,
+    "launches": 3,
+    "measured": 20,
+    "policies": [
+      "off",
+      "internal+compile",
+      "unroll+internal",
+      "latent+internal",
+      "unroll+internal+compile",
+      "latent+internal+compile"
+    ],
+    "seed": 20261235,
+    "timeout": 2400,
+    "keep_logs": false,
+    "min_free_gib": 30.0,
+    "train_module": "neural_lam.train_model",
+    "extra_args": "--config_path /scratch/hatim1709/njord/data_0p25/configs/analysis_ocean.yaml --graph global_cluster_analysis --processor_layers 6 --latent_dim 256 --hidden_dim_edge 32 --non_deterministic",
+    "reference": null,
+    "skip_reference_check": true,
+    "dry_run": false,
+    "summarize_only": null
+  },
+  "plan": [
+    {
+      "run": "01_off_r1",
+      "repeat": 1,
+      "policy": "off"
+    },
+    {
+      "run": "02_latent-internal_r1",
+      "repeat": 1,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "03_internal-compile_r1",
+      "repeat": 1,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "04_latent-internal-compile_r1",
+      "repeat": 1,
+      "policy": "latent+internal+compile"
+    },
+    {
+      "run": "05_unroll-internal_r1",
+      "repeat": 1,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "06_unroll-internal-compile_r1",
+      "repeat": 1,
+      "policy": "unroll+internal+compile"
+    },
+    {
+      "run": "07_latent-internal_r2",
+      "repeat": 2,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "08_unroll-internal-compile_r2",
+      "repeat": 2,
+      "policy": "unroll+internal+compile"
+    },
+    {
+      "run": "09_internal-compile_r2",
+      "repeat": 2,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "10_unroll-internal_r2",
+      "repeat": 2,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "11_latent-internal-compile_r2",
+      "repeat": 2,
+      "policy": "latent+internal+compile"
+    },
+    {
+      "run": "12_off_r2",
+      "repeat": 2,
+      "policy": "off"
+    },
+    {
+      "run": "13_off_r3",
+      "repeat": 3,
+      "policy": "off"
+    },
+    {
+      "run": "14_latent-internal_r3",
+      "repeat": 3,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "15_internal-compile_r3",
+      "repeat": 3,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "16_unroll-internal-compile_r3",
+      "repeat": 3,
+      "policy": "unroll+internal+compile"
+    },
+    {
+      "run": "17_unroll-internal_r3",
+      "repeat": 3,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "18_latent-internal-compile_r3",
+      "repeat": 3,
+      "policy": "latent+internal+compile"
+    }
+  ],
+  "reference_check": {
+    "same_workload": null,
+    "report": null
+  },
+  "provenance": {
+    "time": "2026-12-25T01:18:29.092919+00:00",
+    "python": "3.9.19 (main, Apr  4 2024, 16:56:15) \n[GCC 13.1.0]",
+    "torch": "2.6.0+cu124",
+    "source": "/home/hatim1709/njord-pareto-compiled-20261224/runtime-nested",
+    "git_sha": {
+      "returncode": 0,
+      "stdout": "03e53e50da91bd04321a5760d44e5a7c0f471c9a\n"
+    },
+    "git_branch": {
+      "returncode": 0,
+      "stdout": "exp/pareto-compiled\n"
+    },
+    "git_status": {
+      "returncode": 0,
+      "stdout": ""
+    },
+    "reference_workload_file": null,
+    "gpu": {
+      "returncode": 0,
+      "stdout": "name, memory.total [MiB], driver_version\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\n"
+    },
+    "hostname": "piora1"
+  }
+}

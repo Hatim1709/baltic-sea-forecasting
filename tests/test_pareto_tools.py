@@ -82,7 +82,7 @@ def test_stage_seeds_are_distinct():
 
 
 def all_followup_stages():
-    for study in ("nondet", "q025"):
+    for study in ("nondet", "q025", "nondet_fixed", "q025_fixed"):
         for name, stage in design.stages_of(study).items():
             yield study, name, stage
 
@@ -134,6 +134,29 @@ def test_final_study_covers_every_policy_and_all_compile_options():
             assert runner.parse_variant(variant)["base"] not in COMPILE_BLOCKED
 
 
+def test_repeated_studies_add_only_compiled_variants():
+    for study in ("nondet", "q025"):
+        old = design.stages_of(study).values()
+        new = design.stages_of(f"{study}_fixed").values()
+        for before, after in zip(old, new):
+            assert after["steps"] == before["steps"]
+            count = len(before["variants"])
+            assert after["variants"][:count] == before["variants"]
+            added = after["variants"][count:]
+            for variant in added:
+                assert variant.endswith("+compile")
+                assert runner.parse_variant(variant)["base"] not in COMPILE_BLOCKED
+                assert variant[: -len("+compile")] in after["variants"]
+
+
+def test_first_run_design_hashes_are_unchanged():
+    root = Path(__file__).parents[1] / "benchmarks/results"
+    for study, launches in (("nondet", 8), ("q025", 3)):
+        path = root / "piora_2026-12-21_final" / study / "pareto_design.json"
+        recorded = json.loads(path.read_text("utf-8"))["sha256"]
+        assert design.design(launches, study)["sha256"] == recorded
+
+
 def test_stage_names_and_seeds_are_unique_over_all_studies():
     names, seeds = [], []
     for spec in design.STUDIES.values():
@@ -143,6 +166,14 @@ def test_stage_names_and_seeds_are_unique_over_all_studies():
     assert len(set(seeds)) == len(seeds)
     # the job script and the collector look at stage folders called t*
     assert all(name.startswith("t") for name in names)
+
+
+def test_combined_studies_pool_the_study_and_its_addon():
+    planned = collect.planned_by_point(8, "nondet_compiled")
+    assert planned[(6, "off")] == 16  # in both sessions
+    assert planned[(6, "unroll+compile")] == 8
+    assert planned[(6, "latent+internal+compile")] == 8
+    assert not set(design.COMBINED) & set(design.STUDIES)  # not runnable
 
 
 def test_followup_design_records_its_settings():

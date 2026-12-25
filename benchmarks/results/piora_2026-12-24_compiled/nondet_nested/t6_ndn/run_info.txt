@@ -1,0 +1,9 @@
+started   : 2026-12-25T01:39:03Z on piora2  (slurm job 113360)
+checkout  : /home/hatim1709/njord-pareto-compiled-20261224/runtime-nested
+branch    : exp/pareto-compiled
+commit    : 03e53e50da91bd04321a5760d44e5a7c0f471c9a
+dirty     : 0 changed files
+study     : nondet_nested (runner flags: --non_deterministic; timeout 1200 s per launch)
+stages    : env preflight t6_ndn
+launches  : 8 per variant, 20 measured updates, width 1024
+output    : /scratch/hatim1709/njord/pareto-compiled-20261224/results/nondet_nested/t6_ndn

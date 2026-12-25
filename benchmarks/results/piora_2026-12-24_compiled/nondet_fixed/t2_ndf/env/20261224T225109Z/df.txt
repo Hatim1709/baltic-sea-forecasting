@@ -1,0 +1,3 @@
+Filesystem              Size  Used Avail Use% Mounted on
+192.168.4.140:/scratch  7.0T  5.3T  1.8T  76% /scratch
+192.168.4.140:/scratch  7.0T  5.3T  1.8T  76% /scratch

@@ -1,0 +1,9 @@
+started   : 2026-12-25T00:34:15Z on piora2  (slurm job 113356)
+checkout  : /home/hatim1709/njord-pareto-compiled-20261224/runtime
+branch    : exp/pareto-compiled
+commit    : 3e12b1f5adbf1c935331781e618cbd6a20356683
+dirty     : 0 changed files
+study     : nondet_fixed (runner flags: --non_deterministic; timeout 1200 s per launch)
+stages    : env preflight t1_ndf
+launches  : 8 per variant, 20 measured updates, width 1024
+output    : /scratch/hatim1709/njord/pareto-compiled-20261224/results/nondet_fixed/t1_ndf

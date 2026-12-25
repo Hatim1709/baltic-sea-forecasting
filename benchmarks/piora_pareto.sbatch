@@ -71,6 +71,9 @@
 #                  0.25 degree is not known yet: run "STAGES=t1_q" first and
 #                  look at the durations), results go to ckpt_q025. Needs
 #                  DATA_0P25.
+#   STUDY=nondet_fixed, q025_fixed   both repeated with working compiled
+#                  checkpointing (24 December), stages t6_ndf t2_ndf t1_ndf and
+#                  t1_qf t2_qf; see PARETO.md.
 # The default stage list of a follow-up study is
 #   env preflight smoke <benchmark stages> collect
 # `smoke` (about 1.5 to 2 h for nondet) runs each variant once with 5 measured
@@ -120,7 +123,7 @@ else
     source "$VENV/bin/activate"
 fi
 python "$DESIGN" --study "$STUDY" --stages > /dev/null 2>&1 \
-    || die "unknown STUDY '$STUDY' (pareto, nondet or q025)"
+    || die "unknown STUDY '$STUDY' (see pareto_design.py)"
 if [ "$STUDY" = pareto ]; then
     DEFAULT_STAGES="selftest env preflight roofline work profile t6_main t2_main t1_main t6_compile collect"
 else
@@ -134,8 +137,9 @@ RUNNER_FLAGS=$(python "$DESIGN" --study "$STUDY" --runner_flags)
 export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 export WANDB_MODE=offline
 # torch.compile needs a C++ compiler; the gcc module on Piora is broken.
-export CC=${CC:-/usr/bin/gcc}
-export CXX=${CXX:-/usr/bin/g++}
+# It sets CC to a file that does not exist, so a default is not enough.
+[ -x "$(command -v "${CC:-none}")" ] || export CC=/usr/bin/gcc
+[ -x "$(command -v "${CXX:-none}")" ] || export CXX=/usr/bin/g++
 [ -d "$WORKDIR" ] || die "WORKDIR not found: $WORKDIR"
 mkdir -p "$OUT" || die "cannot create $OUT"
 cd "$WORKDIR" || die "cannot enter $WORKDIR"
@@ -254,7 +258,7 @@ PY
 }
 
 stage_preflight() {
-    if [ "$STUDY" = q025 ]; then
+    if [[ "$STUDY" == q025* ]]; then
         local graph="$DATA_0P25/configs/graphs/global_cluster_analysis"
         [ -f "$DATA_0P25/configs/analysis_ocean.yaml" ] \
             || { echo "missing $DATA_0P25/configs/analysis_ocean.yaml (set DATA_0P25)"; ABORT=1; return 1; }
@@ -319,7 +323,7 @@ stage_bench() {
     [ "$RETRY_FAILED" = 1 ] && retry="--retry_failed"
     # shellcheck disable=SC2086  (variants is a word list)
     local data=""
-    [ "$STUDY" = q025 ] && data="--data_dir $DATA_0P25"
+    [[ "$STUDY" == q025* ]] && data="--data_dir $DATA_0P25"
     # shellcheck disable=SC2086  (RUNNER_FLAGS and data are word lists)
     python "$REPO/benchmarks/run_ckpt_policy_benchmark.py" \
         --workdir "$WORKDIR" --session_dir "$OUT/$name" \
@@ -340,7 +344,7 @@ stage_smoke() {
     local marker="$OUT/smoke_start.marker" stage steps variants seed data="" dry=""
     mkdir -p "$OUT/smoke"
     [ -f "$marker" ] || : > "$marker"
-    [ "$STUDY" = q025 ] && data="--data_dir $DATA_0P25"
+    [[ "$STUDY" == q025* ]] && data="--data_dir $DATA_0P25"
     [ "$DRY_RUN" = 1 ] && dry="--dry_run"
     for stage in $(python "$DESIGN" --study "$STUDY" --stages); do
         steps=$(python "$DESIGN" --study "$STUDY" --steps "$stage") || return 1
@@ -407,7 +411,7 @@ for stage in $STAGES; do
         work)       run_stage work stage_work ;;
         profile)    run_stage profile stage_profile ;;
         smoke)      run_stage smoke stage_smoke ;;
-        t6_main|t2_main|t1_main|t6_compile|t6_nd|t2_nd|t1_nd|t1_q|t2_q) run_stage "$stage" stage_bench "$stage" ;;
+        t6_main|t2_main|t1_main|t6_compile|t6_nd|t2_nd|t1_nd|t1_q|t2_q|t6_ndf|t2_ndf|t1_ndf|t1_qf|t2_qf|t6_ndn|t2_ndn|t1_ndn|t1_qn|t2_qn) run_stage "$stage" stage_bench "$stage" ;;
         collect)    FORCE_SAVE=$FORCE; FORCE=1; run_stage collect stage_collect; FORCE=$FORCE_SAVE ;;
         *) die "unknown stage '$stage' (see the header of this file)" ;;
     esac

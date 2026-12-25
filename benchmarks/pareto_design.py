@@ -204,6 +204,36 @@ STAGES_Q025 = {
     },
 }
 
+# Repeat of both follow-up studies (2026-12-24). In the first run every compiled
+# variant with checkpointing failed (127 launches, CheckpointError); since the
+# fix (POLICIES.md, --compile_layers) they work. The whole studies are repeated, not only the failed launches: the fix also
+# changes how off+compile runs, and compiled and eager variants are only
+# compared inside one session. Same settings; new are only off and internal
+# compiled in t2_qf. Compiled nested policies were left out, because their memory
+# grew with every update on one GPU (POLICIES.md); the *_nested studies below
+# measure them with the fix.
+def repeated(stage, seed, more=()):
+    return {
+        **stage,
+        "seed": seed,
+        "variants": stage["variants"] + list(more),
+        "purpose": "repeat with working compiled checkpointing: "
+        + stage["purpose"],
+    }
+
+
+STAGES_NONDET_FIXED = {
+    "t6_ndf": repeated(STAGES_NONDET["t6_nd"], 20261221),
+    "t2_ndf": repeated(STAGES_NONDET["t2_nd"], 20261222),
+    "t1_ndf": repeated(STAGES_NONDET["t1_nd"], 20261223),
+}
+STAGES_Q025_FIXED = {
+    "t1_qf": repeated(STAGES_Q025["t1_q"], 20261224),
+    "t2_qf": repeated(
+        STAGES_Q025["t2_q"], 20261225, compiled(["off", "internal"])
+    ),
+}
+
 STUDIES = {
     "pareto": {
         "stages": STAGES,
@@ -227,10 +257,45 @@ STUDIES = {
         "timeout": 2400,
     },
 }
+STUDIES["nondet_fixed"] = {
+    **STUDIES["nondet"],
+    "stages": STAGES_NONDET_FIXED,
+}
+STUDIES["q025_fixed"] = {**STUDIES["q025"], "stages": STAGES_Q025_FIXED}
+
+# Add-on (2026-12-25): the compiled nested policies, after the fix of their
+# memory growth. `off` and `internal+compile` connect it to the *_fixed studies.
+NESTED = ["unroll+internal", "latent+internal"]
+
+
+def nested_stage(steps, seed):
+    return {
+        "steps": steps,
+        "seed": seed,
+        "variants": ["off", "internal+compile"] + NESTED + compiled(NESTED),
+        "purpose": "compiled nested policies against their eager twins",
+    }
+
+
+STUDIES["nondet_nested"] = {
+    **STUDIES["nondet"],
+    "stages": {
+        "t6_ndn": nested_stage(6, 20261231),
+        "t2_ndn": nested_stage(2, 20261232),
+        "t1_ndn": nested_stage(1, 20261233),
+    },
+}
+STUDIES["q025_nested"] = {
+    **STUDIES["q025"],
+    "stages": {
+        "t1_qn": nested_stage(1, 20261234),
+        "t2_qn": nested_stage(2, 20261235),
+    },
+}
 
 
 def stages_of(study="pareto"):
-    return STUDIES[study]["stages"]
+    return {**STUDIES, **COMBINED}[study]["stages"]
 
 
 def find_stage(name):
@@ -320,3 +385,17 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+# For one table and plot (pareto_collect.py --study), not for running: each
+# compiled study with its add-on. `off`, `internal+compile` and the nested
+# eager variants have launches in both sessions and are pooled.
+COMBINED = {
+    f"{data}_compiled": {
+        **STUDIES[data],
+        "stages": {
+            **STUDIES[f"{data}_fixed"]["stages"],
+            **STUDIES[f"{data}_nested"]["stages"],
+        },
+    }
+    for data in ("nondet", "q025")
+}

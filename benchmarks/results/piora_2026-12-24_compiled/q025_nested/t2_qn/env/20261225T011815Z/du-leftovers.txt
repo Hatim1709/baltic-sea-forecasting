@@ -1,0 +1,2 @@
+du: cannot access '/scratch/hatim1709/njord/pareto-compiled-20261224/work-t2_qn/saved_models': No such file or directory
+du: cannot access '/scratch/hatim1709/njord/pareto-compiled-20261224/work-t2_qn/wandb': No such file or directory
