@@ -131,11 +131,11 @@ def policy_flags(policy, force_unroll, ar_steps_train):
 
 # --compile_layers does not work with every checkpoint policy.
 #   works:   off, unroll, internal, latent, unroll+internal, latent+internal
-#            (torch 2.6, A100, 2026-12-24). The CheckpointError that
-#            checkpointed policies gave under DistributedDataParallel came from
-#            torch.compile's graph splitting, see compile_layers.py. The nested
-#            ones also failed with torch 2.8 (2026-12-18); not repeated there
-#            with the splitting switched off.
+#            (torch 2.6, A100, 2026-12-24). Two problems of the checkpointed
+#            ones on one GPU are solved in compile_layers.py: a
+#            CheckpointError under DistributedDataParallel, and memory that
+#            grew with every update for the two nested policies. torch 2.8 was
+#            not tested with these changes.
 #   refused: every selective policy. The compiler backend failed with torch
 #            2.8; with torch 2.6 training runs, but no sign of compiled
 #            kernels was seen. Neither is analysed.
