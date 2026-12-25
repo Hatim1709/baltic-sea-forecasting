@@ -1,0 +1,599 @@
+{
+  "args": {
+    "workdir": "/scratch/hatim1709/njord/pareto-compiled-20261224/work-t1_ndf",
+    "output_dir": "ckpt_policy_runs",
+    "session_dir": "/scratch/hatim1709/njord/pareto-compiled-20261224/results/nondet_fixed/t1_ndf/t1_ndf",
+    "retry_failed": false,
+    "source": "/home/hatim1709/njord-pareto-compiled-20261224/runtime",
+    "width": 1024,
+    "scale": "1deg",
+    "data_dir": null,
+    "non_deterministic": true,
+    "steps": 1,
+    "launches": 8,
+    "measured": 20,
+    "policies": [
+      "off",
+      "unroll",
+      "internal",
+      "selective",
+      "unroll+internal",
+      "unroll+selective",
+      "latent",
+      "latent+internal",
+      "latent+selective",
+      "off+compile",
+      "unroll+compile",
+      "internal+compile",
+      "latent+compile"
+    ],
+    "seed": 20261223,
+    "timeout": 1200,
+    "keep_logs": false,
+    "min_free_gib": 30.0,
+    "train_module": "neural_lam.train_model",
+    "extra_args": "--non_deterministic",
+    "reference": null,
+    "skip_reference_check": false,
+    "dry_run": false,
+    "summarize_only": null
+  },
+  "plan": [
+    {
+      "run": "01_unroll-internal_r1",
+      "repeat": 1,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "02_unroll-selective_r1",
+      "repeat": 1,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "03_selective_r1",
+      "repeat": 1,
+      "policy": "selective"
+    },
+    {
+      "run": "04_internal_r1",
+      "repeat": 1,
+      "policy": "internal"
+    },
+    {
+      "run": "05_latent-internal_r1",
+      "repeat": 1,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "06_latent_r1",
+      "repeat": 1,
+      "policy": "latent"
+    },
+    {
+      "run": "07_off_r1",
+      "repeat": 1,
+      "policy": "off"
+    },
+    {
+      "run": "08_off-compile_r1",
+      "repeat": 1,
+      "policy": "off+compile"
+    },
+    {
+      "run": "09_latent-compile_r1",
+      "repeat": 1,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "10_unroll_r1",
+      "repeat": 1,
+      "policy": "unroll"
+    },
+    {
+      "run": "11_internal-compile_r1",
+      "repeat": 1,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "12_latent-selective_r1",
+      "repeat": 1,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "13_unroll-compile_r1",
+      "repeat": 1,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "14_latent-compile_r2",
+      "repeat": 2,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "15_unroll_r2",
+      "repeat": 2,
+      "policy": "unroll"
+    },
+    {
+      "run": "16_internal_r2",
+      "repeat": 2,
+      "policy": "internal"
+    },
+    {
+      "run": "17_latent_r2",
+      "repeat": 2,
+      "policy": "latent"
+    },
+    {
+      "run": "18_off-compile_r2",
+      "repeat": 2,
+      "policy": "off+compile"
+    },
+    {
+      "run": "19_selective_r2",
+      "repeat": 2,
+      "policy": "selective"
+    },
+    {
+      "run": "20_latent-internal_r2",
+      "repeat": 2,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "21_unroll-compile_r2",
+      "repeat": 2,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "22_latent-selective_r2",
+      "repeat": 2,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "23_unroll-internal_r2",
+      "repeat": 2,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "24_off_r2",
+      "repeat": 2,
+      "policy": "off"
+    },
+    {
+      "run": "25_unroll-selective_r2",
+      "repeat": 2,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "26_internal-compile_r2",
+      "repeat": 2,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "27_unroll-compile_r3",
+      "repeat": 3,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "28_internal-compile_r3",
+      "repeat": 3,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "29_latent-selective_r3",
+      "repeat": 3,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "30_selective_r3",
+      "repeat": 3,
+      "policy": "selective"
+    },
+    {
+      "run": "31_latent-compile_r3",
+      "repeat": 3,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "32_off_r3",
+      "repeat": 3,
+      "policy": "off"
+    },
+    {
+      "run": "33_latent-internal_r3",
+      "repeat": 3,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "34_off-compile_r3",
+      "repeat": 3,
+      "policy": "off+compile"
+    },
+    {
+      "run": "35_latent_r3",
+      "repeat": 3,
+      "policy": "latent"
+    },
+    {
+      "run": "36_unroll-internal_r3",
+      "repeat": 3,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "37_internal_r3",
+      "repeat": 3,
+      "policy": "internal"
+    },
+    {
+      "run": "38_unroll_r3",
+      "repeat": 3,
+      "policy": "unroll"
+    },
+    {
+      "run": "39_unroll-selective_r3",
+      "repeat": 3,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "40_unroll_r4",
+      "repeat": 4,
+      "policy": "unroll"
+    },
+    {
+      "run": "41_off-compile_r4",
+      "repeat": 4,
+      "policy": "off+compile"
+    },
+    {
+      "run": "42_unroll-internal_r4",
+      "repeat": 4,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "43_internal-compile_r4",
+      "repeat": 4,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "44_latent-selective_r4",
+      "repeat": 4,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "45_internal_r4",
+      "repeat": 4,
+      "policy": "internal"
+    },
+    {
+      "run": "46_unroll-compile_r4",
+      "repeat": 4,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "47_latent_r4",
+      "repeat": 4,
+      "policy": "latent"
+    },
+    {
+      "run": "48_unroll-selective_r4",
+      "repeat": 4,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "49_selective_r4",
+      "repeat": 4,
+      "policy": "selective"
+    },
+    {
+      "run": "50_latent-internal_r4",
+      "repeat": 4,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "51_latent-compile_r4",
+      "repeat": 4,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "52_off_r4",
+      "repeat": 4,
+      "policy": "off"
+    },
+    {
+      "run": "53_latent-compile_r5",
+      "repeat": 5,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "54_internal_r5",
+      "repeat": 5,
+      "policy": "internal"
+    },
+    {
+      "run": "55_unroll-selective_r5",
+      "repeat": 5,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "56_selective_r5",
+      "repeat": 5,
+      "policy": "selective"
+    },
+    {
+      "run": "57_latent-internal_r5",
+      "repeat": 5,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "58_latent_r5",
+      "repeat": 5,
+      "policy": "latent"
+    },
+    {
+      "run": "59_unroll-compile_r5",
+      "repeat": 5,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "60_internal-compile_r5",
+      "repeat": 5,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "61_latent-selective_r5",
+      "repeat": 5,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "62_unroll_r5",
+      "repeat": 5,
+      "policy": "unroll"
+    },
+    {
+      "run": "63_unroll-internal_r5",
+      "repeat": 5,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "64_off-compile_r5",
+      "repeat": 5,
+      "policy": "off+compile"
+    },
+    {
+      "run": "65_off_r5",
+      "repeat": 5,
+      "policy": "off"
+    },
+    {
+      "run": "66_latent-internal_r6",
+      "repeat": 6,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "67_off_r6",
+      "repeat": 6,
+      "policy": "off"
+    },
+    {
+      "run": "68_unroll-internal_r6",
+      "repeat": 6,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "69_unroll-compile_r6",
+      "repeat": 6,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "70_unroll-selective_r6",
+      "repeat": 6,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "71_internal_r6",
+      "repeat": 6,
+      "policy": "internal"
+    },
+    {
+      "run": "72_unroll_r6",
+      "repeat": 6,
+      "policy": "unroll"
+    },
+    {
+      "run": "73_internal-compile_r6",
+      "repeat": 6,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "74_off-compile_r6",
+      "repeat": 6,
+      "policy": "off+compile"
+    },
+    {
+      "run": "75_latent_r6",
+      "repeat": 6,
+      "policy": "latent"
+    },
+    {
+      "run": "76_selective_r6",
+      "repeat": 6,
+      "policy": "selective"
+    },
+    {
+      "run": "77_latent-selective_r6",
+      "repeat": 6,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "78_latent-compile_r6",
+      "repeat": 6,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "79_internal-compile_r7",
+      "repeat": 7,
+      "policy": "internal+compile"
+    },
+    {
+      "run": "80_internal_r7",
+      "repeat": 7,
+      "policy": "internal"
+    },
+    {
+      "run": "81_unroll-compile_r7",
+      "repeat": 7,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "82_selective_r7",
+      "repeat": 7,
+      "policy": "selective"
+    },
+    {
+      "run": "83_off-compile_r7",
+      "repeat": 7,
+      "policy": "off+compile"
+    },
+    {
+      "run": "84_unroll_r7",
+      "repeat": 7,
+      "policy": "unroll"
+    },
+    {
+      "run": "85_latent-internal_r7",
+      "repeat": 7,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "86_latent-compile_r7",
+      "repeat": 7,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "87_unroll-internal_r7",
+      "repeat": 7,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "88_off_r7",
+      "repeat": 7,
+      "policy": "off"
+    },
+    {
+      "run": "89_latent-selective_r7",
+      "repeat": 7,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "90_unroll-selective_r7",
+      "repeat": 7,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "91_latent_r7",
+      "repeat": 7,
+      "policy": "latent"
+    },
+    {
+      "run": "92_latent-compile_r8",
+      "repeat": 8,
+      "policy": "latent+compile"
+    },
+    {
+      "run": "93_selective_r8",
+      "repeat": 8,
+      "policy": "selective"
+    },
+    {
+      "run": "94_unroll-selective_r8",
+      "repeat": 8,
+      "policy": "unroll+selective"
+    },
+    {
+      "run": "95_latent-selective_r8",
+      "repeat": 8,
+      "policy": "latent+selective"
+    },
+    {
+      "run": "96_unroll-internal_r8",
+      "repeat": 8,
+      "policy": "unroll+internal"
+    },
+    {
+      "run": "97_latent_r8",
+      "repeat": 8,
+      "policy": "latent"
+    },
+    {
+      "run": "98_unroll_r8",
+      "repeat": 8,
+      "policy": "unroll"
+    },
+    {
+      "run": "99_unroll-compile_r8",
+      "repeat": 8,
+      "policy": "unroll+compile"
+    },
+    {
+      "run": "100_latent-internal_r8",
+      "repeat": 8,
+      "policy": "latent+internal"
+    },
+    {
+      "run": "101_internal_r8",
+      "repeat": 8,
+      "policy": "internal"
+    },
+    {
+      "run": "102_off-compile_r8",
+      "repeat": 8,
+      "policy": "off+compile"
+    },
+    {
+      "run": "103_off_r8",
+      "repeat": 8,
+      "policy": "off"
+    },
+    {
+      "run": "104_internal-compile_r8",
+      "repeat": 8,
+      "policy": "internal+compile"
+    }
+  ],
+  "reference_check": {
+    "same_workload": true,
+    "report": "Result: same workload as the reference.\nCheckpointing is set by --ckpt_policy (not --grad_checkpointing); every launch is audited with the event counters.\n--non_deterministic is a study setting and left out of this comparison; the reference runs are deterministic, so ratios to them are NOT like for like."
+  },
+  "provenance": {
+    "time": "2026-12-25T00:34:34.101283+00:00",
+    "python": "3.9.19 (main, Apr  4 2024, 16:56:15) \n[GCC 13.1.0]",
+    "torch": "2.6.0+cu124",
+    "source": "/home/hatim1709/njord-pareto-compiled-20261224/runtime",
+    "git_sha": {
+      "returncode": 0,
+      "stdout": "3e12b1f5adbf1c935331781e618cbd6a20356683\n"
+    },
+    "git_branch": {
+      "returncode": 0,
+      "stdout": "exp/pareto-compiled\n"
+    },
+    "git_status": {
+      "returncode": 0,
+      "stdout": ""
+    },
+    "reference_workload_file": "/home/hatim1709/njord-dphpc/experiments/reference_workload.py",
+    "project_git_sha": {
+      "returncode": 0,
+      "stdout": "a6567e07cb320bc745dd24903136191f13d19d01\n"
+    },
+    "project_git_status": {
+      "returncode": 0,
+      "stdout": " M external/njord\n"
+    },
+    "gpu": {
+      "returncode": 0,
+      "stdout": "name, memory.total [MiB], driver_version\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\nNVIDIA A100 80GB PCIe, 81920 MiB, 580.159.04\n"
+    },
+    "hostname": "piora2"
+  }
+}

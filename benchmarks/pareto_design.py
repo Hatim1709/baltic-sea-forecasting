@@ -295,7 +295,7 @@ STUDIES["q025_nested"] = {
 
 
 def stages_of(study="pareto"):
-    return STUDIES[study]["stages"]
+    return {**STUDIES, **COMBINED}[study]["stages"]
 
 
 def find_stage(name):
@@ -385,3 +385,17 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+# For one table and plot (pareto_collect.py --study), not for running: each
+# compiled study with its add-on. `off`, `internal+compile` and the nested
+# eager variants have launches in both sessions and are pooled.
+COMBINED = {
+    f"{data}_compiled": {
+        **STUDIES[data],
+        "stages": {
+            **STUDIES[f"{data}_fixed"]["stages"],
+            **STUDIES[f"{data}_nested"]["stages"],
+        },
+    }
+    for data in ("nondet", "q025")
+}

@@ -1,0 +1,30 @@
+JobId=113357 JobName=pareto-q1
+   UserId=hatim1709(1045) GroupId=g113(31990) MCS_label=N/A
+   Priority=4294873577 Nice=0 Account=(null) QOS=normal
+   JobState=RUNNING Reason=None Dependency=(null)
+   Requeue=1 Restarts=0 BatchFlag=1 Reboot=0 ExitCode=0:0
+   RunTime=00:00:13 TimeLimit=05:00:00 TimeMin=N/A
+   SubmitTime=2026-12-24T23:51:08 EligibleTime=2026-12-24T23:51:08
+   AccrueTime=2026-12-24T23:51:08
+   StartTime=2026-12-24T23:51:08 EndTime=2026-12-25T04:51:08 Deadline=N/A
+   SuspendTime=None SecsPreSuspend=0 LastSchedEval=2026-12-24T23:51:08 Scheduler=Main
+   Partition=defq AllocNode:Sid=piora1:1355670
+   ReqNodeList=piora1 ExcNodeList=(null)
+   NodeList=piora1
+   BatchHost=piora1
+   NumNodes=1 NumCPUs=2 NumTasks=1 CPUs/Task=2 ReqB:S:C:T=0:0:*:*
+   ReqTRES=cpu=2,mem=64G,node=1,billing=2,gres/gpu=1
+   AllocTRES=cpu=2,node=1,billing=2,gres/gpu=1
+   Socks/Node=* NtasksPerN:B:S:C=0:0:*:* CoreSpec=*
+   MinCPUsNode=2 MinMemoryNode=64G MinTmpDiskNode=0
+   Features=(null) DelayBoot=00:00:00
+   OverSubscribe=OK Contiguous=0 Licenses=(null) Network=(null)
+   Command=/home/hatim1709/njord-pareto-compiled-20261224/pareto_stage.sbatch
+   WorkDir=/home/hatim1709/njord-pareto-compiled-20261224
+   StdErr=/home/hatim1709/njord-pareto-compiled-20261224/slurm-pareto-q1-113357.out
+   StdIn=/dev/null
+   StdOut=/home/hatim1709/njord-pareto-compiled-20261224/slurm-pareto-q1-113357.out
+   Power=
+   TresPerNode=gres:gpu:1
+   
+

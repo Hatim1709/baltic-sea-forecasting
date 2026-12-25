@@ -27,6 +27,7 @@ Marks (colour never carries meaning alone, every point is also labelled):
                        the intervals overlap: a tie, not a proven dominance
   filled grey circle   dominated (another variant is better on both axes with
                        non-overlapping intervals)
+  square               compiled layers (+compile)
   grey thin line       partial unroll path unroll@k1 ... unroll@kN, which
                        moves from the `off` corner towards the `unroll` corner
 
@@ -224,13 +225,15 @@ def _round(value, digits):
 
 def _place_labels(ax, fig, items):
     """
-    Greedy label placement: for each point try eight offsets and keep the one
-    whose box overlaps the fewest already placed boxes and markers.
+    Greedy label placement: for each point try eight directions at growing
+    distances and keep the first free one (else the one that overlaps the
+    fewest placed labels and markers). Labels that had to move away from their
+    point get a thin leader line.
     items: [(x, y, text)] in data coordinates.
     """
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
-    candidates = [
+    near = [
         (8, 6, "left", "bottom"),
         (8, -6, "left", "top"),
         (-8, 6, "right", "bottom"),
@@ -239,6 +242,11 @@ def _place_labels(ax, fig, items):
         (0, -10, "center", "top"),
         (10, 0, "left", "center"),
         (-10, 0, "right", "center"),
+    ]
+    candidates = [
+        (dx * far, dy * far, ha, va)
+        for far in (1, 2, 3, 4.5, 6, 8)
+        for dx, dy, ha, va in near
     ]
     marker_boxes = []
     for x, y, _ in items:
@@ -289,6 +297,10 @@ def _place_labels(ax, fig, items):
             va=va,
             fontsize=8.5,
             color=INK,
+            zorder=6,
+            arrowprops={"arrowstyle": "-", "color": GREY, "linewidth": 0.6}
+            if max(abs(dx), abs(dy)) > 10
+            else None,
         )
         placed.append(rect)
 
@@ -352,7 +364,7 @@ def draw_panel(ax, fig, steps, points, capacity_gib):
         ax.plot(
             x,
             y,
-            "o",
+            "s" if str(p["variant"]).endswith("+compile") else "o",
             markersize=8,
             markerfacecolor=colour if filled else "white",
             markeredgecolor=colour,
@@ -360,30 +372,36 @@ def draw_panel(ax, fig, steps, points, capacity_gib):
             zorder=5,
         )
         labels.append((x, y, p["variant"]))
-    if capacity_gib is not None and drawn:
-        right = max(p["mem_gib_mean"] for p in drawn)
-        if right > 0.75 * capacity_gib:
-            ax.axvline(
-                capacity_gib, color=INK_SECONDARY, linewidth=1.0, zorder=1
-            )
-            ax.text(
-                capacity_gib,
-                1.0,
-                " GPU memory",
-                transform=ax.get_xaxis_transform(),
-                ha="right",
-                va="top",
-                rotation=90,
-                fontsize=8.5,
-                color=INK_SECONDARY,
-            )
+    show_capacity = (
+        capacity_gib is not None
+        and drawn
+        and max(p["mem_gib_mean"] for p in drawn) > 0.75 * capacity_gib
+    )
+    if show_capacity:
+        ax.axvline(
+            capacity_gib, color=INK_SECONDARY, linewidth=1.0, zorder=1
+        )
+        ax.text(
+            capacity_gib,
+            1.0,
+            " GPU memory",
+            transform=ax.get_xaxis_transform(),
+            ha="right",
+            va="top",
+            rotation=90,
+            fontsize=8.5,
+            color=INK_SECONDARY,
+        )
     ax.set_xlim(left=0)
     ymax = max(p["time_ms_ci_high"] or p["time_ms_mean"] for p in drawn)
     ymin = min(p["time_ms_ci_low"] or p["time_ms_mean"] for p in drawn)
     pad = 0.12 * (ymax - ymin or ymax)
     ax.set_ylim(max(0, ymin - pad), ymax + pad)
     xmax = max(p["mem_gib_ci_high"] or p["mem_gib_mean"] for p in drawn)
-    ax.set_xlim(0, xmax * 1.12)
+    right = xmax * 1.12
+    if show_capacity:  # keep the line and its text inside the panel
+        right = max(right, capacity_gib * 1.02)
+    ax.set_xlim(0, right)
     _place_labels(ax, fig, labels)
     ax.set_title(
         f"T = {steps} forecast step{'s' if steps != 1 else ''}",
@@ -421,15 +439,17 @@ def make_figure(by_steps, capacity_gib=None, launches_text=None):
     import matplotlib.pyplot as plt
 
     n = len(by_steps)
+    # More points need more room for their labels
+    height = 4.9 if max(map(len, by_steps.values())) <= 12 else 7.0
     fig, axes = plt.subplots(
-        1, n, figsize=(5.4 * n, 4.9), squeeze=False, facecolor="white"
+        1, n, figsize=(5.4 * n, height), squeeze=False, facecolor="white"
     )
     for ax, (steps, points) in zip(axes[0], by_steps.items()):
         draw_panel(ax, fig, steps, points, capacity_gib)
     axes[0][0].set_ylabel("Time per training update (ms)", color=INK, fontsize=10)
     legend = (
         "Filled blue: on the frontier.  Hollow blue: tie with a frontier point "
-        "(intervals overlap).  Grey: dominated.\n"
+        "(intervals overlap).  Grey: dominated.  Squares: compiled layers.\n"
         "Bars: 95 % bootstrap confidence interval over launches "
         "(fresh process per launch)"
         + (f"; {launches_text}" if launches_text else "")
@@ -443,7 +463,7 @@ def make_figure(by_steps, capacity_gib=None, launches_text=None):
     )
     lines = legend.count("\n") + 1
     fig.text(0.01, 0.005, legend, fontsize=8.5, color=INK_SECONDARY, va="bottom")
-    fig.tight_layout(rect=(0, 0.035 * lines + 0.02, 1, 1))
+    fig.tight_layout(rect=(0, 0.17 * lines / height + 0.02, 1, 1))
     return fig
 
 

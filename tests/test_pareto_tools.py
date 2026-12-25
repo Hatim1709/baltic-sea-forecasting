@@ -168,6 +168,14 @@ def test_stage_names_and_seeds_are_unique_over_all_studies():
     assert all(name.startswith("t") for name in names)
 
 
+def test_combined_studies_pool_the_study_and_its_addon():
+    planned = collect.planned_by_point(8, "nondet_compiled")
+    assert planned[(6, "off")] == 16  # in both sessions
+    assert planned[(6, "unroll+compile")] == 8
+    assert planned[(6, "latent+internal+compile")] == 8
+    assert not set(design.COMBINED) & set(design.STUDIES)  # not runnable
+
+
 def test_followup_design_records_its_settings():
     nondet = design.design(8, "nondet")
     q025 = design.design(3, "q025")

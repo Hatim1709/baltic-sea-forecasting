@@ -1,0 +1,90 @@
+{
+  "width": 1024,
+  "measured_updates_per_launch": 20,
+  "warmup_updates_per_launch": 5,
+  "launches_per_variant": 8,
+  "confidence": 0.95,
+  "bootstrap_draws": 10000,
+  "precision_target_relative_half_width": 0.05,
+  "analysis_seed": 2026121101,
+  "stages": {
+    "t6_ndf": {
+      "steps": 6,
+      "seed": 20261221,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "unroll+selective",
+        "latent",
+        "latent+internal",
+        "latent+selective",
+        "unroll@k1",
+        "unroll@k2",
+        "unroll@k3",
+        "unroll@k4",
+        "unroll@k5",
+        "latent@k1",
+        "latent@k3",
+        "latent@k5",
+        "off+compile",
+        "unroll+compile",
+        "unroll@k3+compile",
+        "unroll@k5+compile",
+        "internal+compile",
+        "latent+compile",
+        "latent@k5+compile"
+      ],
+      "purpose": "repeat with working compiled checkpointing: main frontier without forced determinism: all 9 policies, partial step checkpointing (unroll@k, latent@k) and every variant of it that torch.compile supports"
+    },
+    "t2_ndf": {
+      "steps": 2,
+      "seed": 20261222,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "unroll+selective",
+        "latent",
+        "latent+internal",
+        "latent+selective",
+        "unroll@k1",
+        "latent@k1",
+        "off+compile",
+        "unroll+compile",
+        "unroll@k1+compile",
+        "internal+compile",
+        "latent+compile",
+        "latent@k1+compile"
+      ],
+      "purpose": "repeat with working compiled checkpointing: two-step rollout (the paper's second phase): all policies, partial and compiled variants"
+    },
+    "t1_ndf": {
+      "steps": 1,
+      "seed": 20261223,
+      "variants": [
+        "off",
+        "unroll",
+        "internal",
+        "selective",
+        "unroll+internal",
+        "unroll+selective",
+        "latent",
+        "latent+internal",
+        "latent+selective",
+        "off+compile",
+        "unroll+compile",
+        "internal+compile",
+        "latent+compile"
+      ],
+      "purpose": "repeat with working compiled checkpointing: single step (most of the paper's training): all policies and the compiled variants"
+    }
+  },
+  "study": "nondet_fixed",
+  "runner_flags": "--non_deterministic",
+  "sha256": "26c30ddfaa58864855346b3327903db7446e2e278e4ec9bcacc414e8800f55b0"
+}
