@@ -125,36 +125,25 @@ def test_attention_layer_has_no_graph_breaks(edge_mode):
     assert report.graph_break_count == 0, report.break_reasons
 
 
-# On the CPU, torch 2.6 cannot generate code for the sum over the edges of a
-# receiver in the softmax (its tiled C++ kernel has no scatter-add), so the
-# compiler stops with an error there. A numerical difference still fails.
-ATTENTION_DEVICES = [
-    pytest.param(
-        "cpu",
-        marks=pytest.mark.xfail(
-            raises=torch._dynamo.exc.BackendCompilerFailed,
-            strict=False,
-            reason="torch 2.6 CPU code generation: no scatter-add in the "
-            "tiled kernel",
-        ),
-    ),
-    pytest.param(
-        "cuda",
-        marks=pytest.mark.skipif(
-            not torch.cuda.is_available(), reason="needs a GPU"
-        ),
-    ),
-]
+# The compiled attention layer is checked on a GPU only. On the CPU, torch
+# 2.6 cannot generate code for the sum over the edges of a receiver in the
+# softmax (its tiled C++ kernel has no scatter-add). The error is not
+# tolerated here instead, because a compiler error inside a checkpoint leaves
+# that checkpoint's hooks active in the process, and the tests after it fail.
+needs_gpu = pytest.mark.skipif(
+    not torch.cuda.is_available(),
+    reason="torch 2.6 compiles the attention layer only for a GPU",
+)
 
 
-@pytest.mark.parametrize("device", ATTENTION_DEVICES)
+@needs_gpu
 @pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
 @pytest.mark.parametrize("ckpt", [False, True])
-def test_compiled_attention_layer_matches_eager(edge_mode, ckpt, device):
+def test_compiled_attention_layer_matches_eager(edge_mode, ckpt):
     """--compile_layers reaches the attention layers of --attention_sites:
     outputs and gradients are unchanged, with and without the per-layer
     checkpoint."""
-    layer, inputs = _attention_case(edge_mode, device)
+    layer, inputs = _attention_case(edge_mode, "cuda")
     layer.ckpt_inner = ckpt
     reference = _attention_forward_backward(layer, inputs)
     assert compile_layers(layer) == 1

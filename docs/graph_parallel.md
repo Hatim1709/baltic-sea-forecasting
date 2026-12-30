@@ -332,7 +332,9 @@ communication is needed:
   the mode allows (only owned rows are defined).
 - `--ckpt_policy` reaches the attention layers (`internal` and its nested
   forms checkpoint the node update of each layer), the halo cache replays
-  their halos, and `--compile_layers` compiles their node update.
+  their halos, and `--compile_layers` compiles their node update. torch 2.6
+  compiles this layer for GPUs only; on a CPU its code generation stops
+  with an assertion.
 
 Before this, a model with attention sites was not usable in graph-parallel
 mode: attention layers were left without an adapter. With attention at some
@@ -366,8 +368,30 @@ and parameter gradients, parameters and AdamW state after two updates;
 without checkpointing and with `unroll`, `internal`, `unroll+internal`,
 `selective`, `latent` and `latent+internal`, with and without the halo cache.
 
-Measured so far on CPU with Gloo only. Not measured: CUDA with NCCL, the
-real graph and data, update time and memory.
+Passed on CPU with Gloo (1 to 4 ranks) and on two A100 with NCCL (1 and 2
+ranks, Piora job 121453).
+
+Training command on two A100 (jobs 121453 and 121454; 1 degree sample data,
+small widths, six updates, the graph on 2 GPUs against 1 GPU, relative L2
+difference of all weights):
+
+| Precision, options | Attention at same-level sites | Attention at all sites | Original layers |
+| --- | --- | --- | --- |
+| float64 | 2.8e-17 | 8.0e-17 | 1.9e-17 |
+| float64, `--ckpt_policy internal` | 2.8e-17 | 8.0e-17 | not run |
+| float32 | 1.7e-4 | 2.5e-4 | 2.4e-4 |
+| float32, `internal`, `--compile_layers` | 1.7e-4 | 2.4e-4 | 2.4e-4 |
+| float32, two forecast steps, `latent+internal` | 1.5e-4 | 1.8e-4 | 2.5e-4 |
+
+The float32 differences are rounding (different summation order on 1 and 2
+GPUs, amplified over six updates at learning rate 1e-3); the original layers
+show the same size. The last two rows could not be run in float64: nested
+checkpoints and compiled layers stop in backward under `--precision 64`,
+with the original layers as well, because Lightning sets the default data
+type to float64 only during the forward pass.
+
+Not measured: the reference widths, 0.25 degree, more than two GPUs with
+NCCL, update time and memory.
 
 ### Validation in both modes
 
