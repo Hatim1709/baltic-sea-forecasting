@@ -271,18 +271,20 @@ def predict_peaks(model, run_loss, ar_steps, optimizer=None, batch=()):
     parameters = [p for p in model.parameters() if p.requires_grad]
     smallest = candidates(ar_steps, model.supports_latent_split)[-1]
 
-    # First the real pass: it compiles the layers, which must not happen
-    # while the hooks of the counting passes are active.
+    # Real passes first: they compile the layers, which must not happen while
+    # the hooks of the counting passes are active. Compiling itself takes
+    # memory once, so the second pass is the one to measure.
     _apply(model, *smallest, ar_steps)
-    torch.cuda.synchronize(device)
-    torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats(device)
-    loss = run_loss()
-    # Not backward(): the gradients stay out of .grad, and the hooks of
-    # DistributedDataParallel do not fire
-    gradients = torch.autograd.grad(loss, parameters, allow_unused=True)
-    measured = torch.cuda.max_memory_allocated(device)
-    del loss, gradients
+    for _ in range(2):
+        torch.cuda.synchronize(device)
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats(device)
+        loss = run_loss()
+        # Not backward(): the gradients stay out of .grad, and the hooks of
+        # DistributedDataParallel do not fire
+        gradients = torch.autograd.grad(loss, parameters, allow_unused=True)
+        measured = torch.cuda.max_memory_allocated(device)
+        del loss, gradients
 
     stored = count_stored(model, run_loss, ar_steps, batch)
     common = (

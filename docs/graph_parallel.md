@@ -449,8 +449,9 @@ first whose predicted peak fits on **every** GPU of the launch, so all ranks
 choose alike, and rank 0 prints one line with the prediction and the choice.
 
 Trying a policy could run out of memory, and one rank out of memory leaves
-the others waiting. Therefore only the smallest policy is run and measured
-once, forward and backward. The others are predicted from it: a forward pass
+the others waiting. Therefore only the smallest policy is run, forward and
+backward: once to compile the layers, then once more to measure its peak. The
+others are predicted from it: a forward pass
 counts the tensors autograd would store under each policy and drops them.
 Weights, gradients, optimizer state, random state and logged values stay as
 they were. The prediction is of allocated memory; `auto` leaves 25 % for the
