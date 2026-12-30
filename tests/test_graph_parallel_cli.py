@@ -37,7 +37,7 @@ BASE_ARGS = [
 ]
 
 
-def test_bridge_defaults_preserve_legacy_parser_defaults():
+def test_runner_defaults_and_shared_parser_defaults():
     bridge = parse_args(BASE_ARGS)
     assert bridge.model == "graph_efm"
     assert bridge.epochs == bridge.batch_size == bridge.ar_steps_train == 1
@@ -47,6 +47,8 @@ def test_bridge_defaults_preserve_legacy_parser_defaults():
     assert bridge.precision == 32
     assert not bridge.gp_skip_first_step_check
     assert not bridge.grad_checkpointing and bridge.crps_weight == 0
+    assert bridge.ckpt_policy == "off" and not bridge.compile_layers
+    assert bridge.gp_mode == "sharded" and bridge.optimizer_sharding == "none"
     legacy = build_parser().parse_args([])
     assert legacy.model == "graphcast"
     assert legacy.epochs == 200 and legacy.batch_size == 4
@@ -58,7 +60,7 @@ def test_bridge_defaults_preserve_legacy_parser_defaults():
         ["--ar_steps_train", "2"],
         ["--grad_checkpointing"],
         ["--precision", "bf16-mixed"],
-        ["--crps_weight", "1"],
+        ["--train_distr_crps"],
         ["--devices", "0", "1"],
         ["--gp-max-steps", "0"],
         ["--limit_train_batches", "0"],
@@ -67,7 +69,9 @@ def test_bridge_defaults_preserve_legacy_parser_defaults():
         ["--model", "graph_fm"],
         ["--use_atmosphere_g2m"],
         ["--compile_layers"],
-        ["--checkpoint_granularity", "layer", "--ckpt_policy", "selective"],
+        ["--ckpt_policy", "selective"],
+        ["--gp-mode", "assembled"],
+        ["--gp-mode", "owner_valid"],
     ],
 )
 def test_reject_unsupported_or_empty_runs(arguments):
@@ -241,18 +245,17 @@ def test_update_comparison_accepts_equal_updates_and_rejects_shapes():
 @pytest.mark.parametrize(
     "arguments,message",
     [
-        ([], "needs --graph_parallel_gpus"),
+        (["--graph_parallel_gpus", "0"], "needs --graph_parallel_gpus"),
         (["--graph_parallel_gpus", "2", "--optimizer", "muon"], "adamw only"),
         (["--graph_parallel_gpus", "2", "--optimizer", "soap"], "adamw only"),
     ],
 )
 def test_optimizer_sharding_rejects_other_reductions(arguments, message):
-    for stage in ("zero1", "zero2"):
-        args = build_parser().parse_args(
-            ["--optimizer_sharding", stage] + arguments
-        )
-        with pytest.raises(ValueError, match=message):
-            check_optimizer_sharding(args)
+    args = build_parser().parse_args(
+        ["--optimizer_sharding", "zero1"] + arguments
+    )
+    with pytest.raises(ValueError, match=message):
+        check_optimizer_sharding(args)
 
 
 def test_optimizer_sharding_builds_sharded_adamw():
@@ -272,13 +275,13 @@ def test_optimizer_sharding_builds_sharded_adamw():
     optimizer = ARModel.configure_optimizers(module)["optimizer"]
     assert isinstance(optimizer, ShardedAdamW)
     assert optimizer.max_grad_norm == 0.7
-    assert not optimizer.reduce_in_backward
     args.optimizer_sharding = "zero2"
-    stage2 = ARModel.configure_optimizers(module)["optimizer"]
-    assert isinstance(stage2, ShardedAdamW) and stage2.reduce_in_backward
-    assert stage2.max_grad_norm == 0.7
+    with pytest.raises(ValueError, match="was removed"):
+        ARModel.configure_optimizers(module)
     args.optimizer_sharding = "zero1"
+    # Left open by a loop that sums the gradients itself: no sharding
     replicated = build_parser().parse_args([])
+    assert replicated.optimizer_sharding == "auto"
     module.args = replicated
     plain = ARModel.configure_optimizers(module)["optimizer"]
     assert type(plain) is torch.optim.AdamW

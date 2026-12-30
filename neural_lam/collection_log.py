@@ -1,4 +1,4 @@
-"""Record the garbage collections of a training process, update by update.
+"""Python's garbage collector during training: keep it short, or record it.
 
 A full (generation 2) collection of the Python interpreter stops the process
 for as long as it takes to visit every tracked object. Inside a training
@@ -7,16 +7,17 @@ other ranks wait for it at the next collective.
 
 ``train_model --garbage_collection`` selects what happens:
 
-* ``default``  nothing: the interpreter's collector as it is, no record;
-* ``log``      the collector as it is, with a record of every collection;
-* ``freeze``   as ``log``, after moving all objects that exist when fitting
-               starts out of the collector's reach (``gc.freeze``), which
-               leaves cycle collection on for objects created later;
-* ``off``      as ``freeze``, with the collector switched off during fitting.
+* ``freeze``   (default) after the first update of a fit, all objects that
+               exist then are moved out of the collector's reach
+               (``gc.freeze``). Cycle collection stays on for objects created
+               later, so it stays correct and becomes short;
+* ``default``  nothing: the interpreter's collector as it is;
+* ``log``      as ``default``, with a record of every collection;
+* ``off``      as ``log``, with the collector switched off during fitting.
 
-The record is diagnostic. In every mode other than ``default`` the GPU is
-synchronised at the start and at the end of every update so that the update
-time is a wall time.
+The record is diagnostic. With ``log`` and ``off`` the GPU is synchronised at
+the start and at the end of every update so that the update time is a wall
+time.
 
 Every update also carries the time of day at its start and end
 (``start_unix``, ``end_unix``) and the time since the previous update of the
@@ -33,7 +34,7 @@ import statistics
 import time
 from pathlib import Path
 
-MODES = ("log", "freeze", "off")
+MODES = ("log", "off")
 # A collection shorter than this is counted, not listed
 LISTED_FROM_MS = 1.0
 
@@ -76,10 +77,9 @@ class CollectionRecorder:
         if self._active:
             return
         self._active = True
-        if self.mode in ("freeze", "off"):
+        if self.mode == "off":
             gc.collect()
             gc.freeze()
-        if self.mode == "off":
             gc.disable()
         gc.callbacks.append(self)
 
@@ -222,6 +222,45 @@ class CollectionRecorder:
         return path
 
 
+def freeze_callback():
+    """A Lightning callback that freezes the collector after set-up.
+
+    After the first update of a fit rather than before it: compiled layers,
+    optimizer state and data loader workers exist by then. When the fit ends
+    the objects are given back, so that whatever belonged to this phase of
+    the training can be collected.
+    """
+    # Third-party
+    import pytorch_lightning as pl
+
+    class FrozenCollector(pl.Callback):
+        """gc.freeze after the first update, gc.unfreeze after the fit."""
+
+        def __init__(self):
+            self.frozen = False
+
+        def on_train_batch_end(
+            self, trainer, pl_module, outputs, batch, batch_idx
+        ):
+            if not self.frozen:
+                gc.collect()
+                gc.freeze()
+                self.frozen = True
+
+        def _release(self):
+            if self.frozen:
+                gc.unfreeze()
+                self.frozen = False
+
+        def on_fit_end(self, trainer, pl_module):
+            self._release()
+
+        def on_exception(self, trainer, pl_module, exception):
+            self._release()
+
+    return FrozenCollector()
+
+
 def lightning_callback(recorder, directory, skip=5):
     """A Lightning callback that feeds ``recorder`` from a fit.
 
@@ -251,7 +290,7 @@ def lightning_callback(recorder, directory, skip=5):
 
         def on_fit_start(self, trainer, pl_module):
             # After the callbacks listed before this one: the graph-parallel
-            # runtime is installed, so freeze covers its tables as well.
+            # runtime is installed, so its tables are frozen as well.
             self.recorder.start()
 
         def on_train_batch_start(self, trainer, pl_module, batch, batch_idx):

@@ -167,14 +167,28 @@ def test_off_switches_the_collector_off_and_back_on(tmp_path):
     assert len(written["updates"]) == 1
 
 
-def test_freeze_keeps_the_collector_on():
-    recorder = collection_log.CollectionRecorder("freeze")
+def test_freeze_is_a_callback_and_not_a_mode_of_the_recorder():
+    with pytest.raises(ValueError, match="mode"):
+        collection_log.CollectionRecorder("freeze")
+
+
+def test_freeze_callback_freezes_after_the_first_update_and_releases():
+    pytest.importorskip("pytorch_lightning")
+    callback = collection_log.freeze_callback()
+    before = gc.get_freeze_count()
     try:
-        recorder.start()
-        assert gc.isenabled() and gc.get_freeze_count() > 0
+        callback.on_fit_end(None, None)  # nothing frozen yet
+        assert gc.get_freeze_count() == before
+        callback.on_train_batch_end(None, None, None, None, 0)
+        frozen = gc.get_freeze_count()
+        assert frozen > before and gc.isenabled()
+        later = [[] for _ in range(100)]  # objects of later updates
+        callback.on_train_batch_end(None, None, None, None, 1)
+        assert gc.get_freeze_count() <= frozen  # they stay collectable
+        del later
     finally:
-        recorder.stop()
-        gc.unfreeze()
+        callback.on_exception(None, None, None)
+    assert gc.get_freeze_count() == 0
 
 
 def test_lightning_callback_writes_one_record_per_update(tmp_path):

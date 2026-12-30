@@ -15,7 +15,7 @@ from lightning_fabric.utilities import seed
 from loguru import logger
 
 # Local
-from . import checkpointing, utils
+from . import checkpointing, run_defaults, utils
 from .config import load_config_and_datastores
 from .last_checkpoint import LastCheckpoint
 from .models import (
@@ -73,20 +73,18 @@ _CKPT_LOAD_KWARGS = (
 )
 
 
-# --checkpoint_granularity (before --ckpt_policy existed) -> policy. "step"
-# was step-level checkpointing whenever it was on, which is policy "auto".
-# "layer" and "both" were applied only while step checkpointing was on
-# (multi-step phases or --grad_checkpointing); the policies apply them in
-# every training phase.
+# --checkpoint_granularity (before --ckpt_policy existed) -> policy. The old
+# option acted only while step checkpointing was on (multi-step phases or
+# --grad_checkpointing); the policies apply in every training phase.
 LEGACY_GRANULARITY = {
-    "step": "auto",
+    "step": "unroll",
     "layer": "internal",
     "both": "unroll+internal",
 }
 
 
 def resolve_legacy_options(args):
-    """Map the hidden older spellings onto --ckpt_policy and --deterministic.
+    """Map older options onto --ckpt_policy and --deterministic.
 
     Raises ValueError if an old and a new option are both given and
     disagree. Changes args in place and returns it.
@@ -94,13 +92,21 @@ def resolve_legacy_options(args):
     granularity = getattr(args, "checkpoint_granularity", None)
     if granularity is not None:
         policy = LEGACY_GRANULARITY[granularity]
-        if args.ckpt_policy not in ("auto", policy):
+        if args.ckpt_policy not in (None, "auto", policy):
             raise ValueError(
                 f"--checkpoint_granularity {granularity} (an older spelling "
                 f"of --ckpt_policy {policy}) contradicts --ckpt_policy "
                 f"{args.ckpt_policy}"
             )
         args.ckpt_policy = policy
+    if args.grad_checkpointing:
+        if args.ckpt_policy in (None, "auto"):
+            args.ckpt_policy = "unroll"
+        elif not checkpointing.policy_flags(args.ckpt_policy)[0]:
+            raise ValueError(
+                "--grad_checkpointing (checkpoint every unroll step) "
+                f"contradicts --ckpt_policy {args.ckpt_policy}"
+            )
     if getattr(args, "non_deterministic", False):
         args.deterministic = "off"
     return args
@@ -166,14 +172,9 @@ class StepMeasurements(pl.Callback):
         counts = checkpointing.get_counts()
         loss = outputs.get("loss") if isinstance(outputs, dict) else outputs
         loss = float(loss.detach()) if torch.is_tensor(loss) else ""
-        # "False", "True" (full per-layer) or "selective"
-        modes = {
+        internal = any(
             getattr(module, "ckpt_inner", False) for module in model.modules()
-        }
-        if checkpointing.SELECTIVE in modes:
-            internal = checkpointing.SELECTIVE
-        else:
-            internal = True in modes
+        )
         with open(self.csv_path, "a", newline="") as file:
             csv.writer(file).writerow([
                 self.completed,
@@ -492,30 +493,31 @@ def build_parser():
     parser.add_argument(
         "--graph_parallel_gpus",
         type=int,
-        default=0,
+        default=None,
         help="Train every batch on this many GPUs with the graph split "
         "over them (one graph-parallel instance). The launch then holds "
         "devices * num_nodes / graph_parallel_gpus instances, each with its "
-        "own batch. Needs --graph_parallel_plan (default: 0, off)",
+        "own batch. 0: data-parallel, one batch per GPU (default: all GPUs "
+        "of the launch when training graph_efm on several GPUs, else 0)",
     )
     parser.add_argument(
         "--graph_parallel_plan",
         type=str,
         default=None,
         help="Directory or file of the owner plan (owners.pt) with "
-        "graph_parallel_gpus parts",
+        "graph_parallel_gpus parts (default: "
+        "graphs/<graph>/plans/<parts>-gpus/owners.pt)",
     )
     parser.add_argument(
         "--graph_parallel_mode",
-        type=str,
+        type=run_defaults.graph_parallel_mode,
         default="sharded",
-        choices=["sharded", "owner_valid"],
-        help="Graph-parallel runtime mode (default: sharded)",
+        help=SUPPRESS,  # one mode is left; recorded commands name it
     )
     parser.add_argument(
         "--deterministic",
         type=str,
-        default="on",
+        default="off",
         choices=["on", "off"],
         help="on: the trainer enables torch.use_deterministic_algorithms, "
         "so that a repeat with the same seed on the same number of GPUs "
@@ -523,7 +525,7 @@ def build_parser():
         "gradients then run as a sorted accumulation on the GPU, which "
         "made an update 4 times longer on one A100 at hidden_dim 1024. "
         "off: the faster default algorithms; repeats differ in the last "
-        "bits (default: on)",
+        "bits (default: off)",
     )
     parser.add_argument(
         "--matmul_precision",
@@ -540,14 +542,16 @@ def build_parser():
     parser.add_argument(
         "--garbage_collection",
         type=str,
-        default="default",
-        choices=["default", "log", "freeze", "off"],
-        help="Diagnosis of the Python garbage collector during training. "
-        "log: record every collection per update in "
-        "saved_models/<run>/garbage-collection-rank<r>.json; freeze: as "
-        "log, after gc.freeze() when fitting starts; off: as freeze, with "
-        "the collector switched off while fitting. All three synchronise "
-        "the GPU around every update (default: default, nothing changes)",
+        default="freeze",
+        choices=["freeze", "default", "log", "off"],
+        help="Python garbage collector during training. freeze: after the "
+        "first update all existing objects are moved out of its reach, so "
+        "that later collections, which stop the update, stay short; "
+        "default: the interpreter's collector as it is. For diagnosis, log: "
+        "as default, with a record of every collection per update in "
+        "saved_models/<run>/garbage-collection-rank<r>.json; off: as log, "
+        "with the collector switched off while fitting; these two "
+        "synchronise the GPU around every update (default: freeze)",
     )
     parser.add_argument(
         "--train_distr_crps",
@@ -706,16 +710,16 @@ def build_parser():
     )
     parser.add_argument(
         "--optimizer_sharding",
-        type=str,
-        default="none",
-        choices=["none", "zero1", "zero2"],
+        type=run_defaults.optimizer_sharding,
+        default="auto",
+        choices=["auto", "none", "zero1"],
         help="zero1: split the AdamW moments over all GPUs of the launch "
         "(ZeRO stage 1, neural_lam/sharded_adamw.py): 8/N instead of 8 "
         "bytes per parameter on each of N GPUs, the same bytes sent as the "
-        "gradient all-reduce. zero2: also reduce-scatter the gradients "
-        "during backward, bucket by bucket, so no GPU holds all of them "
-        "(ZeRO stage 2). Need --graph_parallel_gpus and --optimizer adamw; "
-        "checkpoints keep the format of torch.optim.AdamW (default: none)",
+        "gradient all-reduce. Needs --graph_parallel_gpus and --optimizer "
+        "adamw; checkpoints keep the format of torch.optim.AdamW. none: "
+        "every GPU keeps all moments. auto: zero1 where it applies "
+        "(default: auto)",
     )
     parser.add_argument(
         "--muon_momentum",
@@ -824,27 +828,24 @@ def build_parser():
     parser.add_argument(
         "--grad_checkpointing",
         action="store_true",
-        help="Force gradient checkpointing at each unroll step, also for "
-        "single-step phases. It is already enabled automatically whenever "
-        "more than one step is unrolled (default: False)",
+        help="Older spelling of --ckpt_policy unroll: gradient "
+        "checkpointing at each unroll step (default: False)",
     )
     parser.add_argument(
         "--ckpt_policy",
-        type=str,
+        type=run_defaults.ckpt_policy,
         default="auto",
         choices=checkpointing.CKPT_POLICIES,
         help="Where to use gradient checkpointing (trade compute for "
-        "memory). auto: as before, around each unroll step when more than one "
-        "step is unrolled (or with --grad_checkpointing); off: never; "
+        "memory). auto: graph_efm on a GPU: the fastest policy that fits "
+        "into the GPU's memory, chosen at the first update of every phase "
+        "(see neural_lam/auto_checkpoint.py); other models: around each "
+        "unroll step when more than one step is unrolled; off: never; "
         "unroll: around every unroll step; internal: around every GNN layer; "
-        "unroll+internal: both, nested; selective: per GNN layer, but keep "
-        "the matrix-multiplication results and recompute only cheap "
-        "operations (selective checkpointing); unroll+selective: step-level "
-        "plus selective layers; latent: like unroll, but each step is cut "
-        "into two checkpointed blocks at the latent variable (encoder | "
-        "decoder, GraphEFM only; meant to lower the peak below unroll's); "
-        "latent+internal and latent+selective: the same with per-layer "
-        "checkpoints nested (default: auto)",
+        "unroll+internal: both, nested; latent: like unroll, but each step "
+        "is cut into two checkpointed blocks at the latent variable "
+        "(encoder | decoder, GraphEFM only); latent+internal: the same with "
+        "per-layer checkpoints nested (default: auto)",
     )
     parser.add_argument(
         "--ckpt_unroll_steps",
@@ -910,17 +911,19 @@ def build_parser():
     )
     parser.add_argument(
         "--compile_layers",
-        action="store_true",
+        action=BooleanOptionalAction,
+        default=None,
         help="torch.compile the computation of every GNN layer (fused "
-        "kernels; checkpoint policies keep working). See "
-        "neural_lam/compile_layers.py (default: False)",
+        "kernels; the first update takes 24 to 92 s longer). See "
+        "neural_lam/compile_layers.py. --no-compile_layers for tests and "
+        "very short runs (default: on when training graph_efm on a GPU)",
     )
     parser.add_argument(
         "--halo_cache",
         action=BooleanOptionalAction,
         default=True,
         help="Graph-parallel training with step-level checkpointing (every "
-        "--ckpt_policy except off, internal and selective): keep the halo "
+        "--ckpt_policy except off and internal): keep the halo "
         "rows each checkpointed step block receives in its forward pass and "
         "reuse them when backward recomputes the block, "
         "instead of exchanging them again. Same results; one halo exchange "
@@ -1009,9 +1012,10 @@ def build_parser():
     parser.add_argument(
         "--n_example_pred",
         type=int,
-        default=1,
+        default=None,
         help="Number of example predictions to plot during val/test "
-        "(default: 1)",
+        "(default: 1; 0 if the graph is split over GPUs, where no process "
+        "holds a whole field)",
     )
     parser.add_argument(
         "--num_latents_plot",
@@ -1248,29 +1252,12 @@ def main(input_args=None):
     assert (
         args.config_path is not None
     ), "Specify your config with --config_path"
-    # --grad_checkpointing means step-level checkpointing, which would
-    # contradict policies that exclude it
-    assert not args.grad_checkpointing or args.ckpt_policy in (
-        "auto",
-        "unroll",
-        "unroll+internal",
-        "unroll+selective",
-        "latent",
-        "latent+internal",
-        "latent+selective",
-    ), (
-        "--grad_checkpointing (checkpoint every unroll step) contradicts "
-        f"--ckpt_policy {args.ckpt_policy}"
-    )
     assert (
         args.ckpt_unroll_steps >= -1
     ), "--ckpt_unroll_steps must be -1 (all) or a number of steps >= 0"
-    if args.compile_layers:
-        conflict = checkpointing.compile_conflict(
-            args.ckpt_policy, args.grad_checkpointing, args.ar_steps_train
-        )
-        if conflict:  # fail at once, not after minutes of compiling
-            raise SystemExit(f"ERROR: {conflict}")
+    run_defaults.resolve(args, run_defaults.launch_size(args))
+    if args.compile_layers and torch.cuda.is_available():
+        run_defaults.check_compiler()  # at once, not after loading data
     assert args.model in MODELS, f"Unknown model: {args.model}"
     assert args.eval in (
         None,
@@ -1302,6 +1289,9 @@ def main(input_args=None):
         statistics_datastore_boundary,
         statistics_datastore_atmosphere,
     ) = load_config_and_datastores(config_path=args.config_path)
+
+    graph_dir = datastore.root_path / "graphs" / args.graph
+    run_defaults.resolve_plan(args, graph_dir)
 
     # Create datamodule
     data_module = WeatherDataModule(
@@ -1390,11 +1380,8 @@ def main(input_args=None):
     # Callbacks for saving model checkpoint
     callbacks = []
     if args.graph_parallel_gpus:
-        if args.graph_parallel_gpus < 0 or not args.graph_parallel_plan:
-            raise ValueError(
-                "--graph_parallel_gpus needs a positive count and "
-                "--graph_parallel_plan"
-            )
+        if args.graph_parallel_gpus < 0:
+            raise ValueError("--graph_parallel_gpus needs a positive count")
         if args.train_distr_crps or args.eval:
             raise ValueError(
                 "--graph_parallel_gpus supports training (with validation) "
@@ -1410,13 +1397,18 @@ def main(input_args=None):
         callbacks.append(
             GraphParallelInstances(
                 plan=args.graph_parallel_plan,
-                graph_dir=datastore.root_path / "graphs" / args.graph,
+                graph_dir=graph_dir,
                 ranks_per_instance=args.graph_parallel_gpus,
                 mode=args.graph_parallel_mode,
                 seed=args.seed,
             )
         )
-    if args.garbage_collection != "default":
+    if args.garbage_collection == "freeze":
+        # First-party
+        from neural_lam.collection_log import freeze_callback
+
+        callbacks.append(freeze_callback())
+    elif args.garbage_collection != "default":
         # After GraphParallelInstances: callbacks run in this order, so the
         # runtime's tables exist when the recorder starts (and freezes)
         # First-party
@@ -1431,6 +1423,13 @@ def main(input_args=None):
                 f"saved_models/{run_name}",
             )
         )
+    if args.ckpt_policy == "auto" and model.supports_latent_split:
+        # After GraphParallelInstances (the choice needs the installed
+        # model) and before StepMeasurements (it is not part of an update)
+        # First-party
+        from neural_lam.auto_checkpoint import selection_callback
+
+        callbacks.append(selection_callback())
     callbacks.append(
         pl.callbacks.ModelCheckpoint(
             dirpath=f"saved_models/{run_name}",
@@ -1610,14 +1609,14 @@ def main(input_args=None):
     def _set_ar_steps(n_steps):
         """Set the training unroll length for a phase.
 
-        With the default ``--ckpt_policy auto``, gradient checkpointing at
-        each unroll step is enabled whenever more than one step is unrolled,
-        since the activations kept for backward otherwise scale with the
-        unroll length (a 1-step phase that fits in memory can OOM at 2 steps).
-        ``--grad_checkpointing`` forces it on for every phase, including 1-step
-        ones. Other policies are applied by ``model.update_checkpointing``.
+        With the default ``--ckpt_policy auto`` the checkpoint policy is
+        chosen anew for every phase, since the activations kept for backward
+        scale with the unroll length (a 1-step phase that fits in memory can
+        run out of it at 2 steps).
         """
         data_module.ar_steps_train = n_steps
+        model.ckpt_policy = model.ckpt_policy_requested
+        model.ckpt_unroll_steps = args.ckpt_unroll_steps
         model.update_checkpointing(n_steps)
 
     def _run_crps_finetune():

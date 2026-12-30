@@ -1,4 +1,4 @@
-"""The --deterministic option of train_model: default on, and passed to the
+"""The --deterministic option of train_model: default off, and passed to the
 trainer."""
 
 # Standard library
@@ -33,14 +33,14 @@ def test_every_trainer_takes_the_mode_from_the_option():
     assert values == ["args.deterministic == 'on'"]
 
 
-def test_parser_default_is_on_and_off_can_be_chosen():
+def test_parser_default_is_off_and_on_can_be_chosen():
     pytest.importorskip("pytorch_lightning")
     # First-party
     from neural_lam.train_model import build_parser
 
-    assert build_parser().parse_args([]).deterministic == "on"
-    chosen = build_parser().parse_args(["--deterministic", "off"])
-    assert chosen.deterministic == "off"
+    assert build_parser().parse_args([]).deterministic == "off"
+    chosen = build_parser().parse_args(["--deterministic", "on"])
+    assert chosen.deterministic == "on"
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--deterministic", "sometimes"])
 
