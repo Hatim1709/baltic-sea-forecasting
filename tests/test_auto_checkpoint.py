@@ -358,13 +358,10 @@ def test_ranks_choose_alike_on_the_graph_parallel_model(backend):
 
 
 # --------------------------------------------------------------- on a GPU
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
-@pytest.mark.parametrize("compiled", [False, True])
-@pytest.mark.parametrize("steps", [2, 4])
-def test_prediction_against_the_measured_peak(steps, compiled):
+def _predict_and_measure(_, steps, compiled):
     """A stack of layers large enough that memory is dominated by it."""
-    auto, _ = _modules()
     # First-party
+    from neural_lam import auto_checkpoint as auto
     from neural_lam.compile_layers import compile_layers
     from neural_lam.interaction_net import InteractionNet
     from neural_lam.models.ar_model import ARModel
@@ -421,3 +418,12 @@ def test_prediction_against_the_measured_peak(steps, compiled):
             optimizer.zero_grad()
         measured = torch.cuda.max_memory_allocated()
         assert predicted == pytest.approx(measured, rel=0.15), policy
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("steps", [2, 4])
+def test_prediction_against_the_measured_peak(steps, compiled):
+    # In a process of its own: the tests above load a reduced neural_lam.utils,
+    # with which the real ARModel cannot be imported
+    mp.spawn(_predict_and_measure, args=(steps, compiled), nprocs=1)
