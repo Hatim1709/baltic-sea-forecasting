@@ -1,4 +1,4 @@
-"""Correctness gates for validation in owner-valid and sharded execution.
+"""Correctness gates for graph-parallel validation.
 
 ``graph_parallel.validation_step`` runs the model's own ``validation_step``
 (forecast with the latent drawn from the prior, ensemble forecast, losses and
@@ -34,7 +34,7 @@ import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
-from types import MethodType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -43,10 +43,8 @@ import torch.multiprocessing as mp
 
 if __package__:
     from . import test_graph_parallel as original
-    from . import test_graph_parallel_owner_valid as owner_valid
 else:
     import test_graph_parallel as original
-    import test_graph_parallel_owner_valid as owner_valid
 
 ENSEMBLE_SIZE = 3
 MASK = [[1.0, 1.0], [1.0, 0.0], [0.0, 2.0], [1.0, 1.0], [3.0, 1.0], [0.0, 1.0]]
@@ -114,7 +112,7 @@ def _expect(error, function, *args):
     raise AssertionError(f"{function.__name__} must raise {error.__name__}")
 
 
-def _check_validation(gp, device, mode):
+def _check_validation(gp, device):
     torch.manual_seed(812)
     parallel, owners = _validation_fixture(device)
     parts = dist.get_world_size()
@@ -129,7 +127,7 @@ def _check_validation(gp, device, mode):
     )
     batch = _batch(device, 901)
     _expect(ValueError, gp.validation_step, parallel.eval(), batch)
-    gp.install_graph_parallel(parallel, owners, mode=mode)
+    gp.install_graph_parallel(parallel, owners)
     _expect(ValueError, gp.validation_step, parallel.train(), batch)
     parallel.eval()
     reference.eval()
@@ -148,7 +146,7 @@ def _check_validation(gp, device, mode):
         if set(expected) != expected_keys:
             raise AssertionError(f"Serial step logged {sorted(expected)}")
         torch.manual_seed(1301 + step)
-        with owner_valid._CollectiveCounter() as collectives:
+        with original._CollectiveCounter() as collectives:
             actual = gp.validation_step(parallel, batch, step)
         if collectives.count != 1:
             raise AssertionError(
@@ -160,7 +158,7 @@ def _check_validation(gp, device, mode):
             raise AssertionError(f"Parallel step logged {sorted(actual)}")
         for name, value in expected.items():
             original._assert_close(
-                actual[name], value, f"{mode} {name}, batch {step}"
+                actual[name], value, f"{name}, batch {step}"
             )
         for name, values in reference.val_metrics.items():
             if (
@@ -173,16 +171,14 @@ def _check_validation(gp, device, mode):
             original._assert_close(
                 parallel.val_metrics[name][-1],
                 values[-1],
-                f"{mode} stored {name}, batch {step}",
+                f"stored {name}, batch {step}",
             )
 
     if parts > 1:
         # Negative control: the model's step without the mask sum of the
         # whole grid gives per-rank means, which do not add up.
         torch.manual_seed(1301)
-        control_batch = _batch(device, 901)
-        if mode == "sharded":
-            control_batch = gp.shard_batch(parallel, control_batch)
+        control_batch = gp.shard_batch(parallel, _batch(device, 901))
         control = _serial_step(parallel, control_batch, 0)
         del parallel.log_dict
         wrong = gp.sum_over_ranks(control["val_mean_loss"])
@@ -200,7 +196,7 @@ def _check_validation(gp, device, mode):
         original._assert_close(
             summary[name],
             torch.cat(values, dim=0).mean(dim=0),
-            f"{mode} summary {name}",
+            f"summary {name}",
         )
 
     # Training after validation: the partial objective still adds up.
@@ -211,17 +207,15 @@ def _check_validation(gp, device, mode):
     torch.manual_seed(1401)
     expected_loss = reference.training_step(batch)
     torch.manual_seed(1401)
-    if mode == "sharded":
-        batch = gp.shard_batch(parallel, batch)
-    actual_loss = parallel.training_step(batch)
+    actual_loss = parallel.training_step(gp.shard_batch(parallel, batch))
     original._assert_close(
         gp.sum_over_ranks(actual_loss),
         expected_loss.detach(),
-        f"{mode} objective after validation",
+        "objective after validation",
     )
 
 
-def _check_crps(gp, device, mode, checkpoint):
+def _check_crps(gp, device, checkpoint):
     """ELBO plus CRPS term: loss, gradients and AdamW updates equal serial."""
     torch.manual_seed(813)
     parallel, owners = _validation_fixture(device)
@@ -239,18 +233,15 @@ def _check_crps(gp, device, mode, checkpoint):
     parallel = parallel.to(device)
     if checkpoint:
         parallel.grad_checkpointing = True
-        parallel.unroll_ckpt_func = MethodType(
-            owner_valid._real_checkpoint_method(), parallel
-        )
     reference = copy.deepcopy(parallel)
     logged = {}
     type(reference).log_dict = lambda self, dictionary, **_: logged.setdefault(
         id(self), {}
     ).update(dictionary)
-    gp.install_graph_parallel(parallel, owners, mode=mode)
+    gp.install_graph_parallel(parallel, owners)
     expected_optimizer = torch.optim.AdamW(reference.parameters(), lr=0.0007)
     actual_optimizer = torch.optim.AdamW(parallel.parameters(), lr=0.0007)
-    label = f"{mode} CRPS objective" + (", checkpointed" if checkpoint else "")
+    label = "CRPS objective" + (", checkpointed" if checkpoint else "")
 
     for step in range(2):
         torch.manual_seed(951 + step)
@@ -272,9 +263,8 @@ def _check_crps(gp, device, mode, checkpoint):
         expected_rng = torch.get_rng_state()
         torch.manual_seed(1501 + step)
         actual_batch = (*actual_inputs, empty, empty, None)
-        if mode == "sharded":
-            actual_batch = gp.shard_batch(parallel, actual_batch)
-        with owner_valid._CollectiveCounter() as collectives:
+        actual_batch = gp.shard_batch(parallel, actual_batch)
+        with original._CollectiveCounter() as collectives:
             actual_loss = parallel.training_step(actual_batch)
         if collectives.count:
             raise AssertionError(f"{label}: collective in the forward pass")
@@ -330,10 +320,9 @@ def _worker(rank, parts, rendezvous, backend):
     )
     try:
         gp = original._load_real_modules()
-        for mode in ("owner_valid", "sharded"):
-            _check_validation(gp, device, mode)
-            _check_crps(gp, device, mode, checkpoint=False)
-            _check_crps(gp, device, mode, checkpoint=True)
+        _check_validation(gp, device)
+        _check_crps(gp, device, checkpoint=False)
+        _check_crps(gp, device, checkpoint=True)
     finally:
         dist.destroy_process_group()
 

@@ -1,9 +1,9 @@
-"""N-rank GraphEFM training through receiver-owned interaction layers.
+"""Check one graph-parallel GraphEFM update against the serial model.
 
-This experimental bridge keeps the original GraphEFM training computation and
-global tensor interfaces. Local interaction computation and halo exchange are
-distributed; full node/edge representations are assembled at layer boundaries.
-It is not a fully persistently sharded model. See docs/graph_parallel.md.
+A small runner for real data. It takes the first batch, runs the unmodified
+serial model on a copy, then the graph-parallel model, and compares loss,
+predictions, gradients and the first AdamW update. Training itself is started
+with ``train_model``. See docs/graph_parallel.md.
 """
 
 # Standard library
@@ -16,6 +16,7 @@ import platform
 import random
 import subprocess
 import time
+from argparse import SUPPRESS
 from datetime import timedelta
 from itertools import chain
 from pathlib import Path
@@ -29,7 +30,7 @@ import torch.distributed as dist
 # Local
 from .config import load_config_and_datastores
 from .graph_parallel import (
-    MODES,
+    check_mode,
     gather_owned,
     install_graph_parallel,
     shard_batch,
@@ -63,6 +64,9 @@ def parse_args(argv=None):
         n_example_pred=0,
         crps_weight=0,
         grad_checkpointing=False,
+        ckpt_policy=None,
+        compile_layers=False,
+        optimizer_sharding="none",
         num_sanity_val_steps=0,
         limit_val_batches=0,
     )
@@ -93,18 +97,16 @@ def parse_args(argv=None):
     parser.add_argument("--gp-atol", type=float, default=1e-5)
     parser.add_argument(
         "--gp-mode",
-        choices=MODES,
-        default="assembled",
-        help="assembled: all-reduce every layer output; owner_valid: no "
-        "assembly, owned rows are valid; sharded: ranks store owned rows only",
+        default="sharded",
+        help=SUPPRESS,  # one mode is left; recorded commands name it
     )
     parser.add_argument(
         "--gp-val-batches",
         type=int,
         default=0,
-        help="Validation batches to evaluate before training (owner_valid "
-        "and sharded modes); compared against the serial validation step "
-        "unless the first-step check is skipped",
+        help="Validation batches to evaluate before training; compared "
+        "against the serial validation step unless the first-step check is "
+        "skipped",
     )
     parser.add_argument(
         "--gp-skip-first-step-check",
@@ -115,8 +117,12 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     try:
         resolve_legacy_options(args)
+        check_mode(args.gp_mode)
     except ValueError as error:
         parser.error(str(error))
+    if args.ckpt_policy == "auto":
+        parser.error("--ckpt_policy auto is supported by train_model only")
+    args.ckpt_policy = args.ckpt_policy or "off"
     if args.compile_layers:
         parser.error("--compile_layers is supported by train_model only")
     for field in ("var_leads_metrics_watch", "var_leads_val_plot"):
@@ -132,13 +138,8 @@ def parse_args(argv=None):
         parser.error("num_workers must be nonnegative; cpu threads positive")
     if args.gp_timeout_seconds < 1:
         parser.error("gp-timeout-seconds must be positive")
-    if args.gp_val_batches < 0 or (
-        args.gp_val_batches and args.gp_mode == "assembled"
-    ):
-        parser.error(
-            "gp-val-batches must be nonnegative and needs the owner_valid "
-            "or sharded mode"
-        )
+    if args.gp_val_batches < 0:
+        parser.error("gp-val-batches must be nonnegative")
     if args.limit_train_batches is not None and args.limit_train_batches <= 0:
         parser.error("limit_train_batches must be positive when supplied")
     if args.grad_checkpointing or args.ar_steps_train != 1:
@@ -146,13 +147,8 @@ def parse_args(argv=None):
             "this initial runner supports one forecast step with "
             "gradient checkpointing disabled"
         )
-    if args.train_distr_crps or (
-        args.crps_weight != 0 and args.gp_mode == "assembled"
-    ):
-        parser.error(
-            "data-parallel/paired samplers are not supported; the CRPS "
-            "objective needs the owner_valid or sharded mode"
-        )
+    if args.train_distr_crps:
+        parser.error("data-parallel/paired samplers are not supported")
     if args.eval or args.load or args.restore_opt:
         parser.error("evaluation and checkpoint restoration are not supported")
     if args.optimizer != "adamw" or str(args.precision) not in (
@@ -830,7 +826,7 @@ def _run(args, device):
     ):
         raise ValueError(
             "Stochastic MLP dropout is not supported by the "
-            "shared-RNG boundary bridge"
+            "shared-RNG runner"
         )
     named_parameters = list(model.named_parameters())
     _same_on_all_ranks(
@@ -862,7 +858,7 @@ def _run(args, device):
             )
             if device.type == "cuda":
                 torch.cuda.empty_cache()
-    installed = install_graph_parallel(model, owners, mode=args.gp_mode)
+    installed = install_graph_parallel(model, owners)
     if validation_batches:
         _set_rng_state(validation_rng, device)
         validation = _run_validation(
@@ -876,7 +872,6 @@ def _run(args, device):
                 + json.dumps({k: v for k, v in validation.items()}),
                 flush=True,
             )
-    partial_loss = args.gp_mode != "assembled"
     if {id(p) for _, p in named_parameters} != {
         id(p) for p in model.parameters()
     }:
@@ -894,15 +889,7 @@ def _run(args, device):
     step = 0
     if rank == 0:
         print(
-            {
-                "assembled": "Experimental graph-parallel boundary bridge: "
-                "full boundary representations remain replicated.",
-                "owner_valid": "Experimental owner-valid graph parallelism: "
-                "no assembly collectives; rows outside a rank's partition "
-                "are undefined.",
-                "sharded": "Experimental sharded graph parallelism: each "
-                "rank stores and processes only the rows it owns.",
-            }[args.gp_mode],
+            "Each rank stores and processes only the rows it owns.",
             flush=True,
         )
         print(f"Installed relation/operator counts: {installed}", flush=True)
@@ -936,8 +923,7 @@ def _run(args, device):
                 # Continue the original iterator after the checked first
                 # example; do not reshuffle or discard a second first batch.
                 _same_on_all_ranks(_digest(batch), "checked first device batch")
-            if args.gp_mode == "sharded":
-                batch = shard_batch(model, batch)
+            batch = shard_batch(model, batch)
             _sync_rng(device)
             optimizer.zero_grad(set_to_none=True)
             if device.type == "cuda":
@@ -949,31 +935,27 @@ def _run(args, device):
             loss, predictions = _step_loss(
                 model, batch, capture_predictions=checking
             )
-            if partial_loss:
-                # This rank's part of the objective: sum_r L_r = L
-                loss.backward()
-            else:
-                (loss / dist.get_world_size()).backward()
+            # This rank's part of the objective: sum_r L_r = L
+            loss.backward()
             sum_parameter_gradients(model)
             optimizer.step()
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             elapsed_ms = 1000 * (time.perf_counter() - start)
-            if partial_loss:
-                # Outside the timed region: global loss and predictions
-                loss = sum_over_ranks(loss)
-                if predictions is not None:
-                    predictions = [
-                        tuple(
-                            (
-                                gather_owned(x.to(device), owners["grid"]).cpu()
-                                if isinstance(x, torch.Tensor) and x.ndim >= 2
-                                else x
-                            )
-                            for x in item
+            # Outside the timed region: global loss and predictions
+            loss = sum_over_ranks(loss)
+            if predictions is not None:
+                predictions = [
+                    tuple(
+                        (
+                            gather_owned(x.to(device), owners["grid"]).cpu()
+                            if isinstance(x, torch.Tensor) and x.ndim >= 2
+                            else x
                         )
-                        for item in predictions
-                    ]
+                        for x in item
+                    )
+                    for item in predictions
+                ]
             if reference is not None:
                 verification = _check_reference(
                     reference, loss, predictions, named_parameters, args
@@ -1031,7 +1013,7 @@ def _run(args, device):
         dirty = None
     report = {
         "schema_version": 1,
-        "scope": "global_boundary_bridge",
+        "scope": "first_update_check",
         "mode": args.gp_mode,
         "model": "graph_efm",
         "world_size": dist.get_world_size(),
@@ -1064,12 +1046,8 @@ def _run(args, device):
         "validation": validation,
         "steps": records,
         "limitations": (
-            (
-                "Boundary tensors/embedders remain replicated; "
-                if args.gp_mode != "sharded"
-                else "Parameters and the full batch remain replicated; "
-            )
-            + "smoke records are not a warmed-up scaling benchmark."
+            "Parameters and the full batch remain replicated; smoke records "
+            "are not a warmed-up scaling benchmark."
         ),
     }
     if rank == 0:

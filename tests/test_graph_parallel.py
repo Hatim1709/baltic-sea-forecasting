@@ -1,6 +1,17 @@
-"""Numerical equivalence tests for the actual receiver-owned Njord operators.
+"""Graph-parallel execution against the serial layers and the serial model.
 
-Run this focused suite without the unrelated datastore-download conftest:
+Everything is compared in float64 with the unmodified serial code:
+
+* layer outputs, on owned rows and after an explicit gather;
+* the sum of the per-rank losses;
+* input gradients and parameter gradients (summed over ranks);
+* parameters and optimizer state after repeated updates;
+* zero collectives inside forward and backward of the training step.
+
+This file runs two ranks and holds the fixtures of the other graph-parallel
+tests: test_graph_parallel_nway.py (1 to 4 ranks) and
+test_graph_parallel_sharded.py (checkpoint policies, halo cache). Run without
+the unrelated datastore-download conftest:
 
     python tests/test_graph_parallel.py
     pytest --noconftest tests/test_graph_parallel.py
@@ -8,12 +19,11 @@ Run this focused suite without the unrelated datastore-download conftest:
 Only PyTorch and PyG are required. Gloo is the default real transport. In
 socket-restricted test environments, NJORD_TEST_BACKEND=filetest explicitly
 selects a test-only FileStore transport; that is not evidence for Gloo/NCCL.
-The lightweight loader executes unchanged
-definitions from this checkout; it does not reimplement any layer or loss
-equations. The GraphEFM fixture bypasses datastore/Lightning initialization,
-but executes the real training_step, variational loss, hierarchical encoder,
-learned prior, decoder and autoregressive feedback, with checkpointing OFF.
-It is not a CLI/data or checkpoint-recomputation test.
+The lightweight loader executes unchanged definitions from this checkout; it
+does not reimplement any layer or loss equations. The GraphEFM fixture
+bypasses datastore/Lightning initialization, but executes the real
+training_step, variational loss, hierarchical encoder, learned prior, decoder
+and autoregressive feedback.
 """
 
 from __future__ import annotations
@@ -225,9 +235,10 @@ def _check_one_layer(gp, case, device):
     edge_index = _edge_tensor(case["pairs"], device)
     sender_owner = torch.tensor(case["send_owner"], dtype=torch.long)
     receiver_owner = torch.tensor(case["recv_owner"], dtype=torch.long)
+    edge_owner = receiver_owner[edge_index[1].cpu()]
     send_dim, rec_dim, edge_dim = case.get("dims", (4, 4, 4))
     if case["kind"] == "flexible":
-        original = FlexibleNet(
+        layer = FlexibleNet(
             edge_index,
             send_dim,
             rec_dim,
@@ -241,7 +252,7 @@ def _check_one_layer(gp, case, device):
         layer_class = (
             InteractionNet if case["kind"] == "interaction" else PropagationNet
         )
-        original = layer_class(
+        layer = layer_class(
             edge_index,
             send_dim,
             hidden_layers=1,
@@ -249,47 +260,84 @@ def _check_one_layer(gp, case, device):
             aggr=case["aggregation"],
             update_edges=case["update_edges"],
         )
-    original = original.to(device=device, dtype=torch.float64)
-    reference = copy.deepcopy(original)
+    layer = layer.to(device=device, dtype=torch.float64)
+    reference = copy.deepcopy(layer)
     parallel = gp.ReceiverOwnedLayer(
-        original, edge_index, sender_owner, receiver_owner
+        layer, edge_index, sender_owner, receiver_owner
     ).to(device)
     reference_optimizer = torch.optim.SGD(reference.parameters(), lr=0.017)
     parallel_optimizer = torch.optim.SGD(parallel.parameters(), lr=0.017)
+    input_owners = (sender_owner, receiver_owner, edge_owner)
+    output_owners = (receiver_owner, edge_owner)
 
-    # Repeated updates catch stale halo data and stale parameter references.
     for step in range(3):
         torch.manual_seed(401 + step)
-        parallel_inputs = [
-            _leaf((2, len(sender_owner), send_dim), device, noncontiguous=True),
+        leaves = [
+            _leaf(
+                (2, len(sender_owner), send_dim), device, noncontiguous=True
+            ),
             _leaf((2, len(receiver_owner), rec_dim), device),
             _leaf((2, edge_index.shape[1], edge_dim), device),
         ]
         reference_inputs = [
-            value.detach().clone().requires_grad_() for value in parallel_inputs
+            value.detach().clone().requires_grad_() for value in leaves
         ]
         reference_optimizer.zero_grad(set_to_none=True)
         parallel_optimizer.zero_grad(set_to_none=True)
         expected = reference(*reference_inputs)
-        actual = parallel(*parallel_inputs)
+        # Owned rows only, in increasing global order
+        actual = parallel(
+            *(
+                leaf.index_select(
+                    -2, torch.where(gp.owned_row_mask(owner))[0].to(device)
+                )
+                for leaf, owner in zip(leaves, input_owners)
+            )
+        )
         for index, (left, right) in enumerate(
             zip(_tuple_output(actual), _tuple_output(expected))
         ):
+            label = f"{case['name']} output {index}, step {step}"
+            owned = gp.owned_row_mask(output_owners[index]).to(device)
+            _assert_close(left, right[..., owned, :], f"{label} owned rows")
             _assert_close(
-                left, right, f"{case['name']} output {index}, step {step}"
+                gp.gather_owned(left, output_owners[index]),
+                right,
+                f"{label} gathered",
             )
-        expected_loss, actual_loss = _probe_loss(expected), _probe_loss(actual)
-        _assert_close(actual_loss, expected_loss, f"{case['name']} loss")
+        expected_loss = _probe_loss(expected)
+        # The probe weights depend on the global row position: place the owned
+        # rows differentiably before probing.
+        placed = []
+        for index, value in enumerate(_tuple_output(actual)):
+            owned = gp.owned_row_mask(output_owners[index]).to(device)
+            shape = list(value.shape)
+            shape[-2] = owned.numel()
+            placed.append(
+                value.new_zeros(shape).index_copy(
+                    -2, torch.where(owned)[0], value
+                )
+            )
+        actual_loss = _probe_loss(tuple(placed))
+        _assert_close(
+            gp.sum_over_ranks(actual_loss),
+            expected_loss,
+            f"{case['name']} summed partial loss",
+        )
         expected_loss.backward()
-        (actual_loss / dist.get_world_size()).backward()
-        gp.sum_parameter_gradients(parallel)
-        for index, (left, right) in enumerate(
-            zip(parallel_inputs, reference_inputs)
-        ):
+        # This rank's part of the loss; the parts add up to the serial loss.
+        actual_loss.backward()
+        # Several bucket sizes; 8 bytes puts every tensor in its own bucket.
+        gp.sum_parameter_gradients(
+            parallel, bucket_bytes=(64 * 2**20, 8, 96)[step]
+        )
+        for index, (left, right) in enumerate(zip(leaves, reference_inputs)):
             _compare_input_gradients(
                 left, right, f"{case['name']} input {index}"
             )
-        _compare_parameters(parallel, reference, case["name"], gradients=True)
+        _compare_parameters(
+            parallel, reference, case["name"], gradients=True
+        )
         reference_optimizer.step()
         parallel_optimizer.step()
         _compare_parameters(parallel, reference, case["name"])
@@ -425,6 +473,7 @@ def _load_graph_efm_class():
         "get_clamped_new_state",
         "apply_density_threshold",
         # The real checkpointing of ARModel (--ckpt_policy)
+        "_policy_in_use",
         "update_checkpointing",
         "step_checkpoint_active",
         "run_step_block",
@@ -531,11 +580,10 @@ def _graph_efm_fixture(device):
     model.grad_checkpointing = False
     model.kl_beta, model.crps_weight = 0.2, 0.0
     model.loss = metrics.nll
-    # ARModel's own checkpointing (loaded from source above): policy
-    # "auto" with grad_checkpointing off, so nothing is checkpointed
-    # unless a test sets a policy (set_policy).
+    # ARModel's own checkpointing (loaded from source above): nothing is
+    # checkpointed unless a test sets a policy (set_policy).
     model.args = types.SimpleNamespace(grad_checkpointing=False)
-    model.ckpt_policy, model.ckpt_unroll_steps = "auto", -1
+    model.ckpt_policy, model.ckpt_unroll_steps = "off", -1
     model.halo_cache = False
     model.register_buffer("loss_mask", torch.ones(6, 2, dtype=torch.float64))
     model.register_buffer(
@@ -639,43 +687,111 @@ def _graph_efm_fixture(device):
     return model.to(device=device, dtype=torch.float64), owners
 
 
-def _capture_model_outputs(model):
+def _capture(model):
     captured = []
 
-    def capture(module, args, output):
-        if isinstance(output, torch.distributions.Normal):
-            values = (output.loc, output.scale)
-        else:
-            values = _tuple_output(output)
-        captured.append(tuple(value.detach().clone() for value in values))
+    def hook(kind):
+        def capture(module, args, output):
+            if isinstance(output, torch.distributions.Normal):
+                values = (output.loc, output.scale)
+            else:
+                values = _tuple_output(output)
+            captured.append(
+                (kind, tuple(value.detach().clone() for value in values))
+            )
 
-    for module in (model.encoder, model.prior_model, model.decoder):
-        module.register_forward_hook(capture)
+        return capture
+
+    model.encoder.register_forward_hook(hook("latent"))
+    model.prior_model.register_forward_hook(hook("latent"))
+    model.decoder.register_forward_hook(hook("grid"))
     return captured
 
 
-def _check_graph_efm(gp, device, optimizer_class=None):
+class _CollectiveCounter:
+    """Count all-reduce calls issued while the block is active."""
+
+    def __enter__(self):
+        self.count = 0
+        self._original = dist.all_reduce
+
+        def counting(*args, **kwargs):
+            self.count += 1
+            return self._original(*args, **kwargs)
+
+        dist.all_reduce = counting
+        return self
+
+    def __exit__(self, *error):
+        dist.all_reduce = self._original
+
+
+class _HaloCounter:
+    """Count halo exchanges (forward and backward) while the block is active."""
+
+    def __init__(self, gp):
+        self.gp = gp
+
+    def __enter__(self):
+        self.count = 0
+        self._original = self.gp._exchange
+
+        def counting(*args, **kwargs):
+            self.count += 1
+            return self._original(*args, **kwargs)
+
+        self.gp._exchange = counting
+        return self
+
+    def __exit__(self, *error):
+        self.gp._exchange = self._original
+
+
+def _check_graph_efm(
+    gp, device, checkpoint=None, halo_cache=False, optimizer_class=None
+):
+    """Two updates of the real GraphEFM objective against the serial model.
+
+    checkpoint: a --ckpt_policy ("unroll", "internal", "latent", ...); the
+        serial reference then uses "unroll" (whole forecast steps)
+    halo_cache: the recomputation of a checkpointed step block replays the
+        halo rows of its forward pass (graph_parallel.record_and_replay_halos)
+    """
+    checkpointing = importlib.import_module("neural_lam.checkpointing")
     torch.manual_seed(812)
     parallel, owners = _graph_efm_fixture(device)
-    if dist.get_world_size() != 2:
+    parts = dist.get_world_size()
+    if parts != 2:
         owners = {
-            name: torch.arange(value.numel()) % dist.get_world_size()
+            name: torch.arange(value.numel()) % parts
             for name, value in owners.items()
         }
     reference = copy.deepcopy(parallel)
+    if checkpoint:
+        set_policy(reference, "unroll")
+        set_policy(parallel, checkpoint)
     original_parameters = list(parallel.parameters())
     counts = gp.install_graph_parallel(parallel, owners)
+    parallel.halo_cache = halo_cache
     if not counts or any(count == 0 for count in counts.values()):
         raise AssertionError(f"A GraphEFM relation was not adapted: {counts}")
     if {id(value) for value in original_parameters} != {
         id(value) for value in parallel.parameters()
     }:
-        raise AssertionError(
-            "Installation replaced or dropped model parameters"
-        )
-    expected_outputs = _capture_model_outputs(reference)
-    actual_outputs = _capture_model_outputs(parallel)
-    optimizer_class = optimizer_class or torch.optim.SGD
+        raise AssertionError("Installation replaced or dropped parameters")
+    rank = dist.get_rank()
+    grid_owned = owners["grid"] == rank
+    if not torch.equal(
+        parallel.loss_mask.cpu(), reference.loss_mask.cpu()[grid_owned]
+    ) or not torch.equal(
+        parallel.grid_static_features.cpu(),
+        reference.grid_static_features.cpu()[grid_owned],
+    ):
+        raise AssertionError("Grid buffers were not sliced to owned rows")
+    capture_owner = {"latent": owners["mesh_1"], "grid": owners["grid"]}
+    expected_outputs = _capture(reference)
+    actual_outputs = _capture(parallel)
+    optimizer_class = optimizer_class or torch.optim.AdamW
     expected_optimizer = optimizer_class(reference.parameters(), lr=0.0007)
     actual_optimizer = optimizer_class(parallel.parameters(), lr=0.0007)
 
@@ -690,42 +806,98 @@ def _check_graph_efm(gp, device, optimizer_class=None):
             value.detach().clone().requires_grad_() for value in actual_inputs
         ]
         empty = torch.empty((2, 2, 0, 1), dtype=torch.float64, device=device)
-        actual_batch = (*actual_inputs, empty, empty, None)
-        expected_batch = (*expected_inputs, empty, empty, None)
         expected_optimizer.zero_grad(set_to_none=True)
         actual_optimizer.zero_grad(set_to_none=True)
         expected_outputs.clear()
         actual_outputs.clear()
         torch.manual_seed(1101 + step)
-        expected_loss = reference.training_step(expected_batch)
-        torch.manual_seed(1101 + step)
-        actual_loss = parallel.training_step(actual_batch)
-        _assert_close(
-            actual_loss, expected_loss, "GraphEFM autoregressive ELBO"
+        expected_loss = reference.training_step(
+            (*expected_inputs, empty, empty, None)
         )
-        if (
-            len(expected_outputs) != len(actual_outputs)
-            or len(actual_outputs) != 6
+        expected_forward = list(expected_outputs)
+        torch.manual_seed(1101 + step)
+        actual_batch = (*actual_inputs, empty, empty, None)
+        actual_batch = gp.shard_batch(parallel, actual_batch)
+        if actual_batch[0].shape[-2] != int(grid_owned.sum()):
+            raise AssertionError("Batch was not sliced to owned grid rows")
+        with (
+            _CollectiveCounter() as forward_collectives,
+            _HaloCounter(gp) as forward_halos,
         ):
+            actual_loss = parallel.training_step(actual_batch)
+        actual_forward = list(actual_outputs)
+        if len(actual_forward) != 6 or len(expected_forward) != 6:
             raise AssertionError(
-                "Expected encoder, prior and decoder outputs "
-                "at both forecast steps"
+                "Expected encoder, prior and decoder at both forecast steps"
             )
-        for index, (actual, expected) in enumerate(
-            zip(actual_outputs, expected_outputs)
+        for index, ((kind, actual), (_, expected)) in enumerate(
+            zip(actual_forward, expected_forward)
         ):
             for left, right in zip(actual, expected):
-                _assert_close(left, right, f"GraphEFM module output {index}")
+                _assert_close(
+                    gp.gather_owned(left, capture_owner[kind]),
+                    right,
+                    f"GraphEFM module output {index}",
+                )
+        _assert_close(
+            gp.sum_over_ranks(actual_loss),
+            expected_loss,
+            "GraphEFM summed partial ELBO",
+        )
         expected_loss.backward()
-        (actual_loss / dist.get_world_size()).backward()
-        gp.sum_parameter_gradients(parallel)
+        with (
+            _CollectiveCounter() as backward_collectives,
+            _HaloCounter(gp) as backward_halos,
+        ):
+            actual_loss.backward()
+        # Backward runs one halo exchange per forward one; recomputing a
+        # checkpointed step block repeats its forward exchanges, while
+        # per-layer checkpointing recomputes only behind the exchange. The
+        # halo cache replays the block's received rows instead.
+        step_level, layers = (
+            checkpointing.policy_flags(checkpoint)
+            if checkpoint
+            else (False, False)
+        )
+        recomputes_exchanges = step_level and not halo_cache
+        repeats = 2 if recomputes_exchanges else 1
+        if backward_halos.count != repeats * forward_halos.count:
+            raise AssertionError(
+                f"Checkpoint {checkpoint}, halo cache {halo_cache}: "
+                f"{forward_halos.count} forward and "
+                f"{backward_halos.count} backward halo exchanges"
+            )
+        switches = [
+            module.ckpt_inner
+            for module in parallel.modules()
+            if hasattr(module, "ckpt_inner")
+        ]
+        if not switches or any(value != layers for value in switches):
+            raise AssertionError(
+                f"Policy {checkpoint}: graph layer switches {set(switches)}"
+            )
+        if forward_collectives.count or backward_collectives.count:
+            raise AssertionError(
+                "Training step issued a collective: "
+                f"{forward_collectives.count} forward, "
+                f"{backward_collectives.count} backward"
+            )
+        with _CollectiveCounter() as gradient_collectives:
+            gp.sum_parameter_gradients(parallel)
+        if gradient_collectives.count != 2:
+            raise AssertionError(
+                "Expected one flag and one bucket collective, got "
+                f"{gradient_collectives.count}"
+            )
         for index, (actual, expected) in enumerate(
             zip(actual_inputs, expected_inputs)
         ):
             _compare_input_gradients(
                 actual, expected, f"GraphEFM input {index}"
             )
-        _compare_parameters(parallel, reference, "GraphEFM", gradients=True)
+        _compare_parameters(
+            parallel, reference, "GraphEFM", gradients=True
+        )
         expected_optimizer.step()
         actual_optimizer.step()
         _compare_parameters(parallel, reference, "GraphEFM")
@@ -754,7 +926,7 @@ def _worker(rank, rendezvous, suite, backend):
     try:
         gp = _load_real_modules()
         if suite == "graph_efm":
-            _check_graph_efm(gp, device)
+            _check_graph_efm(gp, device, optimizer_class=torch.optim.SGD)
         else:
             cases = {
                 "layers": _layer_cases,

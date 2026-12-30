@@ -28,7 +28,7 @@ class GraphEFM(ARProbModel):
     """
 
     # The encoder/decoder split at the latent variable allows the checkpoint
-    # policies "latent", "latent+internal" and "latent+selective"
+    # policies "latent" and "latent+internal"
     supports_latent_split = True
 
     def __init__(
@@ -797,11 +797,6 @@ class GraphEFM(ARProbModel):
             kl_entries = torch.distributions.kl_divergence(
                 var_dist, prior_dist
             )  # (B, num_mesh_nodes, d_latent)
-            kl_node_mask = getattr(self, "kl_node_mask", None)
-            if kl_node_mask is not None:
-                # Owner-valid graph parallelism: this rank sums the latent
-                # nodes it owns (neural_lam.graph_parallel)
-                kl_entries = kl_entries * kl_node_mask
             kl_term = torch.sum(kl_entries, dim=(1, 2))  # (B,)
         else:
             # If beta=0, do not need to even compute prior nor KL

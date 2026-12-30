@@ -5,7 +5,7 @@ fills the receive buffers with a call counter, so every real exchange gives
 different values. With the cache, the recomputation must reuse the values of
 the forward pass and run no forward exchange, backward must still run every
 adjoint exchange, and the gradients must equal those without checkpointing.
-The multi-rank equality checks are in test_graph_parallel_owner_valid.py.
+The multi-rank equality checks are in test_graph_parallel_sharded.py.
 """
 
 # Third-party

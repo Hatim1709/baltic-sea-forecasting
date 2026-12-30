@@ -99,7 +99,7 @@ def _worker(rank, parts, rendezvous, backend):
             original._check_one_layer(gp, case, device)
         # The original hierarchical GraphEFM equations, learned prior,
         # encoder, decoder, two forecast steps, and two AdamW updates.
-        original._check_graph_efm(gp, device, optimizer_class=torch.optim.AdamW)
+        original._check_graph_efm(gp, device)
     finally:
         dist.destroy_process_group()
 

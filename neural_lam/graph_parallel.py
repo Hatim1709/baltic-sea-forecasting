@@ -1,31 +1,23 @@
-"""N-rank receiver-owned execution of the existing Njord graph layers.
+"""Graph-parallel execution of the existing Njord graph layers.
 
-This integration bridge keeps the model's global tensor interface: layer
-boundaries and feature embedders remain replicated. Edge/receiver MLP work is
-partitioned, with differentiable halo exchange.
+The graph is split over N ranks (GPUs). A rank owns a set of grid and mesh
+nodes and every edge whose receiver it owns; it stores and computes the rows
+it owns and nothing else (*sharded mode*). Static features, the loss mask and
+the batch are sliced once, so every tensor of the model has ``owned`` instead
+of ``global`` rows. Before a layer runs, the sender rows that other ranks own
+are fetched by a differentiable halo exchange, the only communication of
+activations.
 
-Three modes exist (``mode`` of ``install_graph_parallel``):
-
-``assembled`` (default)
-    Every layer output is all-reduced back into global order on every rank.
-    Each rank executes the same model and the scalar loss divided by group
-    size.
-``owner_valid``
-    No layer output is communicated. Tensors keep their global shape but are
-    correct only on the rows a rank owns; the objective is summed over owned
-    rows and each rank calls ``backward`` on its own partial loss.
-``sharded``
-    As ``owner_valid``, but a rank stores only its owned rows: static
-    features, the loss mask and the batch are sliced once, so every tensor of
-    the model has ``owned`` instead of ``global`` rows and all work between
-    layers is divided as well.
-
-In the last two modes the halo exchange is the only activation traffic, and
+Each rank computes its part ``L_r`` of the objective, ``sum_r L_r = L``, and
+calls ``backward`` on it. Call ``sum_parameter_gradients`` exactly once after
+backward, or let ``ShardedAdamW`` sum the gradients. Do not also wrap the
+model in DistributedDataParallel, which would reduce twice.
 ``validation_step`` evaluates the model's validation metrics with one
-all-reduce per batch. In
-all modes call ``sum_parameter_gradients`` exactly once after backward.
-Do not also wrap this model in DistributedDataParallel, which would reduce
-twice.
+all-reduce per batch.
+
+Two earlier modes, ``assembled`` and ``owner_valid``, were removed: sharded
+mode gave the same results in less time and memory in every measurement. They
+remain on the branch ``global-model`` for repeating older runs.
 """
 
 # Standard library
@@ -337,63 +329,24 @@ class _HaloExchange(torch.autograd.Function):
         return owned_gradient, None, None, None, None, None, None, None
 
 
-class _AssembleGlobal(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, local, global_ids, total_count, group):
-        ctx.save_for_backward(global_ids)
-        ctx.group = group
-        shape = list(local.shape)
-        shape[-2] = total_count
-        result = local.new_zeros(shape)
-        result.index_copy_(-2, global_ids, local)
-        if result.numel():
-            dist.all_reduce(result, op=dist.ReduceOp.SUM, group=group)
-        return result
-
-    @staticmethod
-    def backward(ctx, gradient):
-        (global_ids,) = ctx.saved_tensors
-        summed = gradient.contiguous().clone()
-        if summed.numel():
-            dist.all_reduce(summed, op=dist.ReduceOp.SUM, group=ctx.group)
-        return summed.index_select(-2, global_ids), None, None, None
+MODES = ("sharded",)
+REMOVED_MODES = ("assembled", "owner_valid")
 
 
-MODES = ("assembled", "owner_valid", "sharded")
-
-
-class _ScatterOwned(torch.autograd.Function):
-    """Owned rows into a zero tensor of global shape, without communication.
-
-    The result is *owner-valid*: rows owned by this rank hold the layer
-    output, every other row is zero. ``dependency`` is a zero-size reduction
-    of the halo-extended senders; it keeps the halo exchange in the autograd
-    graph of ranks without local edges, without a full-size addition.
-    """
-
-    @staticmethod
-    def forward(ctx, local, dependency, global_ids, total_count):
-        ctx.save_for_backward(global_ids)
-        ctx.dependency_dtype = dependency.dtype
-        shape = list(local.shape)
-        shape[-2] = total_count
-        result = local.new_zeros(shape)
-        result.index_copy_(-2, global_ids, local)
-        return result
-
-    @staticmethod
-    def backward(ctx, gradient):
-        (global_ids,) = ctx.saved_tensors
-        return (
-            gradient.index_select(-2, global_ids),
-            gradient.new_zeros((), dtype=ctx.dependency_dtype),
-            None,
-            None,
+def check_mode(mode):
+    """Refuse everything but sharded mode, with a hint for the old modes."""
+    if mode in REMOVED_MODES:
+        raise ValueError(
+            f"The graph-parallel mode '{mode}' was removed. Use 'sharded', "
+            "the only mode left: it computes the same results in less time "
+            "and memory. The branch global-model still has the old modes."
         )
+    if mode not in MODES:
+        raise ValueError(f"mode must be 'sharded', got {mode!r}")
 
 
 class ReceiverOwnedLayer(nn.Module):
-    """Execute an existing layer locally and preserve its global tensor API.
+    """Execute an existing layer on the rows this rank owns.
 
     ``edge_index`` uses separate zero-based sender and receiver namespaces;
     it must not contain InteractionNet's internal concatenation offset.
@@ -401,16 +354,9 @@ class ReceiverOwnedLayer(nn.Module):
     Install this adapter after loading ordinary model weights and before
     creating the optimizer. Wrapped checkpoint keys gain ``local_layer``.
 
-    ``mode="assembled"``: outputs are assembled on every rank with an
-    all-reduce (forward and backward). ``mode="owner_valid"``: no collective
-    is issued; inputs only need to be correct on the rows this rank owns,
-    and outputs are correct on owned rows and zero elsewhere. That is
-    sufficient because this adapter reads owned rows only and receives every
-    remote sender row from its owner. The caller must then restrict each
-    final reduction over nodes to owned rows; see ``mask_owned_reductions``.
-    ``mode="sharded"``: inputs and outputs hold exactly the owned sender,
-    receiver and edge rows, in increasing global order; see
-    ``shard_model_state``.
+    Inputs and outputs hold exactly the owned sender, receiver and edge rows,
+    in increasing global order; see ``shard_model_state``. No collective is
+    issued: remote sender rows come from their owners by halo exchange.
     """
 
     def __init__(
@@ -420,12 +366,8 @@ class ReceiverOwnedLayer(nn.Module):
         sender_owner,
         receiver_owner,
         group=None,
-        mode="assembled",
     ):
         super().__init__()
-        if mode not in MODES:
-            raise ValueError(f"mode must be one of {MODES}")
-        self.mode = mode
         rank, partition_count = _group_info(group)
         if not isinstance(layer, (InteractionNet, FlexibleNet)):
             raise TypeError("Expected an InteractionNet or FlexibleNet layer")
@@ -449,15 +391,6 @@ class ReceiverOwnedLayer(nn.Module):
         )
         self.tag = 2 * next(_TAGS)
         self.local_layer = layer
-        for field in (
-            "owned_sender_ids",
-            "owned_node_ids",
-            "owned_edge_ids",
-            "send_local_indices",
-        ):
-            self.register_buffer(
-                "_" + field, getattr(self.plan, field), persistent=False
-            )
         self._send_buffers, self._recv_buffers = [], []
         empty = torch.empty(0, dtype=torch.long)
         for peer in peer_ranks:
@@ -514,49 +447,31 @@ class ReceiverOwnedLayer(nn.Module):
         if self._dropout_checked is not self.training:
             # Once per train/eval switch instead of once per call
             self._reject_dropout()
-        sharded = self.mode == "sharded"
-        expected = (
+        for value, rows, label in zip(
+            (send_rep, rec_rep, edge_rep),
             (
                 self.plan.owned_sender_ids.numel(),
                 self.plan.owned_node_ids.numel(),
                 self.plan.owned_edge_ids.numel(),
-            )
-            if sharded
-            else (
-                self.plan.sender_count,
-                self.plan.receiver_count,
-                self.plan.edge_count,
-            )
-        )
-        for value, rows, label in zip(
-            (send_rep, rec_rep, edge_rep),
-            expected,
+            ),
             ("sender", "receiver", "edge"),
         ):
             if value.shape[-2] != rows:
                 raise ValueError(
-                    f"Wrong {'owned' if sharded else 'global'} {label} "
-                    f"count: {value.shape[-2]} instead of {rows}"
+                    f"Wrong owned {label} count: {value.shape[-2]} instead "
+                    f"of {rows}"
                 )
-        source_ids = self._owned_sender_ids.to(send_rep.device)
-        receiver_ids = self._owned_node_ids.to(rec_rep.device)
-        edge_ids = self._owned_edge_ids.to(edge_rep.device)
-        send_indices = tuple(
-            getattr(self, name).to(send_rep.device)
-            for name in self._send_buffers
-        )
-        recv_indices = tuple(
-            getattr(self, name).to(send_rep.device)
-            for name in self._recv_buffers
-        )
-        owned_senders = (
-            send_rep if sharded else send_rep.index_select(-2, source_ids)
-        )
         if self.peers:
             senders = _HaloExchange.apply(
-                owned_senders,
-                send_indices,
-                recv_indices,
+                send_rep,
+                tuple(
+                    getattr(self, name).to(send_rep.device)
+                    for name in self._send_buffers
+                ),
+                tuple(
+                    getattr(self, name).to(send_rep.device)
+                    for name in self._recv_buffers
+                ),
                 self.plan.halo_node_ids.numel(),
                 self.peers,
                 self.group,
@@ -564,65 +479,18 @@ class ReceiverOwnedLayer(nn.Module):
             )
         else:
             # No peer sends to or receives from this rank for this relation
-            senders = owned_senders
-        if sharded:
-            local = self.local_layer(senders, rec_rep, edge_rep, emb)
-            if self.plan.owned_edge_ids.numel():
-                # Local edges gather from ``senders``: the halo backward is
-                # already part of this rank's graph.
-                return local
-            # A rank without local edges still has to take part in the halo
-            # backward of its peers.
-            dependency = senders[..., :0, :].sum()
-            if isinstance(local, tuple):
-                return tuple(value + dependency for value in local)
-            return local + dependency
-        local = self.local_layer(
-            senders,
-            rec_rep.index_select(-2, receiver_ids),
-            edge_rep.index_select(-2, edge_ids),
-            emb,
-        )
-        # Empty-edge ranks must participate in the halo backward too.
+            senders = send_rep
+        local = self.local_layer(senders, rec_rep, edge_rep, emb)
+        if self.plan.owned_edge_ids.numel():
+            # Local edges gather from ``senders``: the halo backward is
+            # already part of this rank's graph.
+            return local
+        # A rank without local edges still has to take part in the halo
+        # backward of its peers.
         dependency = senders[..., :0, :].sum()
-        if self.mode == "owner_valid":
-            if isinstance(local, tuple):
-                nodes, edges = local
-                return (
-                    _ScatterOwned.apply(
-                        nodes,
-                        dependency,
-                        receiver_ids,
-                        self.plan.receiver_count,
-                    ),
-                    _ScatterOwned.apply(
-                        edges, dependency, edge_ids, self.plan.edge_count
-                    ),
-                )
-            return _ScatterOwned.apply(
-                local, dependency, receiver_ids, self.plan.receiver_count
-            )
         if isinstance(local, tuple):
-            nodes, edges = local
-            nodes = _AssembleGlobal.apply(
-                nodes + dependency,
-                receiver_ids,
-                self.plan.receiver_count,
-                self.group,
-            )
-            edges = _AssembleGlobal.apply(
-                edges + dependency,
-                edge_ids,
-                self.plan.edge_count,
-                self.group,
-            )
-            return nodes, edges
-        return _AssembleGlobal.apply(
-            local + dependency,
-            receiver_ids,
-            self.plan.receiver_count,
-            self.group,
-        )
+            return tuple(value + dependency for value in local)
+        return local + dependency
 
 
 def sum_parameter_gradients(
@@ -638,28 +506,13 @@ def sum_parameter_gradients(
     flattened buckets of at most ``bucket_bytes`` instead of one collective
     and one host synchronization per parameter tensor. Afterwards each
     ``parameter.grad`` is a view into its bucket (a new tensor object, not
-    the one backward created). ``bucket_bytes=0`` selects the historical
-    per-tensor reduction, in place.
+    the one backward created).
     """
+    if bucket_bytes <= 0:
+        raise ValueError("bucket_bytes must be positive")
     _group_info(group)
     parameters = list(module.parameters())
     if not parameters:
-        return
-    if not bucket_bytes:
-        for parameter in parameters:
-            flag = torch.tensor(
-                int(parameter.grad is not None),
-                device=parameter.device,
-                dtype=torch.int64,
-            )
-            dist.all_reduce(flag, op=dist.ReduceOp.SUM, group=group)
-            if not flag.item():
-                continue
-            if parameter.grad is None:
-                parameter.grad = torch.zeros_like(parameter)
-            dist.all_reduce(parameter.grad, op=dist.ReduceOp.SUM, group=group)
-            if scale != 1.0:
-                parameter.grad.mul_(scale)
         return
     flags = torch.tensor(
         [int(parameter.grad is not None) for parameter in parameters],
@@ -765,23 +618,20 @@ def owned_row_mask(owner, group=None):
 
 
 def gather_owned(value, owner, group=None):
-    """Globally valid copy of an owner-valid or sharded tensor (rows on -2).
+    """Copy with the rows of all ranks (dimension -2) of a sharded tensor.
 
     One all-reduce of the whole tensor. For verification, metrics and
     outputs only; never needed inside the training step.
     """
     mask = owned_row_mask(owner, group).to(value.device)
     value = value.detach()
-    if value.shape[-2] == mask.numel():
-        result = (value * mask.to(value.dtype).unsqueeze(-1)).contiguous()
-    elif value.shape[-2] == int(mask.sum()):
-        # Sharded tensor: owned rows only, in increasing global order
-        shape = list(value.shape)
-        shape[-2] = mask.numel()
-        result = value.new_zeros(shape)
-        result.index_copy_(-2, torch.where(mask)[0], value)
-    else:
+    if value.shape[-2] != int(mask.sum()):
         raise ValueError("Owner vector disagrees with the row dimension")
+    # Owned rows only, in increasing global order
+    shape = list(value.shape)
+    shape[-2] = mask.numel()
+    result = value.new_zeros(shape)
+    result.index_copy_(-2, torch.where(mask)[0], value)
     if result.numel():
         dist.all_reduce(result, op=dist.ReduceOp.SUM, group=group)
     return result
@@ -792,48 +642,6 @@ def sum_over_ranks(value, group=None):
     result = value.detach().clone().contiguous()
     dist.all_reduce(result, op=dist.ReduceOp.SUM, group=group)
     return result
-
-
-def mask_owned_reductions(model, owners, group=None):
-    """Restrict the model's two reductions over nodes to owned rows.
-
-    In owner-valid mode every rank holds correct values only on its own
-    rows. The training objective combines rows in exactly two places: the
-    likelihood sum over grid nodes, weighted by ``loss_mask``, and the KL sum
-    over the latent mesh level. Multiplying both by ownership makes each
-    rank compute the partial objective ``L_r`` with ``sum_r L_r = L``.
-    Call ``backward`` on ``L_r`` itself, not on ``L_r / world_size``.
-
-    The ELBO is covered by the masks alone. Quantities that average over
-    the grid divide by the mask sum: the CRPS term of the objective and the
-    validation metrics. ``training_step`` (wrapped here) and
-    ``validation_step`` run them with the mask sum of the whole grid
-    (``loss_mask_total``), which makes them per-rank parts as well.
-    """
-    if getattr(model, "_graph_parallel_owned_masks", False):
-        raise ValueError("Owned-row masks are already installed")
-    loss_mask = getattr(model, "loss_mask", None)
-    if not isinstance(loss_mask, torch.Tensor) or loss_mask.ndim != 2:
-        raise ValueError("Model has no (grid nodes, features) loss_mask")
-    grid = owned_row_mask(owners["grid"], group)
-    if grid.numel() != loss_mask.shape[0]:
-        raise ValueError("Grid ownership disagrees with loss_mask")
-    latent_key = f"mesh_{len(_levels(model.m2m_edge_index)) - 1}"
-    latent = owned_row_mask(owners[latent_key], group)
-    model.register_buffer(
-        "full_loss_mask", loss_mask.detach().clone(), persistent=False
-    )
-    model.register_buffer(
-        "loss_mask_total", loss_mask.detach().sum(dim=0), persistent=False
-    )
-    model.loss_mask = loss_mask * grid.to(loss_mask).unsqueeze(-1)
-    model.register_buffer(
-        "kl_node_mask",
-        latent.to(device=loss_mask.device, dtype=loss_mask.dtype).unsqueeze(-1),
-        persistent=False,
-    )
-    _wrap_training_step(model)
-    model._graph_parallel_owned_masks = True
 
 
 def _training_step_of_whole_grid(self, *args, **kwargs):
@@ -861,9 +669,9 @@ def _wrap_training_step(model):
 def validation_step(model, batch, batch_idx=0, group=None, log=False):
     """Run the model's own ``validation_step`` on the rows of this rank.
 
-    For the ``owner_valid`` and ``sharded`` modes. The forecast is rolled out
-    by the unchanged model code; latent samples agree with the serial model
-    on owned rows as long as all ranks enter with the same RNG state. Every
+    The forecast is rolled out by the unchanged model code; latent samples
+    agree with the serial model on owned rows as long as all ranks enter with
+    the same RNG state. Every
     quantity the step logs or stores is a mean over the grid, that is
     ``sum_rows(mask * value) / sum_rows(mask)``, followed by operations that
     are linear in it. Here each rank sums over its own rows and divides by
@@ -873,7 +681,7 @@ def validation_step(model, batch, batch_idx=0, group=None, log=False):
     Afterwards the entries this call appended to ``model.val_metrics`` hold
     the values of the whole grid on every rank, and the logged values of the
     whole grid are returned as a dict of tensors. Pass the batch with all
-    grid rows; the sharded mode slices it here.
+    grid rows; it is sliced here.
 
     With ``log=True`` the values of the whole grid are passed on to the
     model's own ``log_dict`` with the arguments of the original call.
@@ -886,7 +694,7 @@ def validation_step(model, batch, batch_idx=0, group=None, log=False):
 
     total = getattr(model, "loss_mask_total", None)
     if total is None:
-        raise ValueError("Install the owner_valid or sharded mode first")
+        raise ValueError("Call install_graph_parallel first")
     if model.training:
         raise ValueError("Switch the model to eval() before validation")
     if getattr(model, "sample_obs_noise", False):
@@ -905,8 +713,7 @@ def validation_step(model, batch, batch_idx=0, group=None, log=False):
         model.trainer = SimpleNamespace(
             is_global_zero=rank == 0, sanity_checking=False, current_epoch=0
         )
-    if getattr(model, "_graph_parallel_sharded", False):
-        batch = shard_batch(model, batch)
+    batch = shard_batch(model, batch)
     stored = {name: len(values) for name, values in model.val_metrics.items()}
     logged, log_arguments = {}, {}
     had_logger = "log_dict" in model.__dict__
@@ -976,7 +783,7 @@ def state_names(model):
     """Names and tensors of the state dict, to be taken before the install.
 
     ``install_graph_parallel`` wraps each graph layer, which renames its
-    weights in the state dict, and the sharded mode replaces stored buffers
+    weights in the state dict, and it replaces stored buffers
     by the rows of one rank. Pass the result to ``keep_serial_state_format``
     after the install.
     """
@@ -1051,8 +858,7 @@ def keep_serial_state_format(model, names):
 def wrap_steps_for_training(model, layout):
     """Let a training loop call the model's steps as it calls a serial model.
 
-    For a model installed in the ``owner_valid`` or ``sharded`` mode with
-    ``group=layout.group``. Afterwards
+    For a model installed with ``group=layout.group``. Afterwards
 
     * ``model.training_step(batch)`` takes the batch of the whole grid,
       returns this rank's part of the objective and logs every value times
@@ -1067,15 +873,14 @@ def wrap_steps_for_training(model, layout):
     the objective and its terms are.
     """
     if getattr(model, "loss_mask_total", None) is None:
-        raise ValueError("Install the owner_valid or sharded mode first")
+        raise ValueError("Call install_graph_parallel first")
     inner_training_step = model.training_step
     module_class = type(model)
     ranks = layout.ranks_per_instance
 
     @wraps(module_class.training_step)
     def training_step(self, batch, *args, **kwargs):
-        if getattr(self, "_graph_parallel_sharded", False):
-            batch = shard_batch(self, batch)
+        batch = shard_batch(self, batch)
         had_logger = "log_dict" in self.__dict__
         previous_logger = self.__dict__.get("log_dict")
 
@@ -1110,7 +915,7 @@ def _levels(value):
 
 
 def install_graph_parallel(
-    model, owners: Dict[str, torch.Tensor], group=None, mode="assembled"
+    model, owners: Dict[str, torch.Tensor], group=None, mode="sharded"
 ):
     """Adapt all existing Interaction/Propagation/Flexible layers in a model.
 
@@ -1120,16 +925,12 @@ def install_graph_parallel(
     common input/output grid; separate auxiliary grid namespaces are pending.
     Returns operator counts by graph relation for run provenance.
 
-    ``mode="owner_valid"`` removes the per-layer assembly collectives and
-    installs the owned-row masks of ``mask_owned_reductions``.
-    ``mode="sharded"`` additionally slices the model state to owned rows
-    with ``shard_model_state``; pass every batch through ``shard_batch``.
-    In both, every operation of the model outside the adapted layers must
-    act on one node row at a time, which holds for the GraphEFM training
-    objective.
+    The model state is sliced to owned rows with ``shard_model_state``; pass
+    every batch through ``shard_batch``. Every operation of the model outside
+    the adapted layers must act on one node row at a time, which holds for
+    the GraphEFM training objective. ``mode`` accepts only ``"sharded"``.
     """
-    if mode not in MODES:
-        raise ValueError(f"mode must be one of {MODES}")
+    check_mode(mode)
     _, partition_count = _group_info(group)
     if any(isinstance(m, ReceiverOwnedLayer) for m in model.modules()):
         raise ValueError("Graph-parallel adapters are already installed")
@@ -1202,7 +1003,6 @@ def install_graph_parallel(
                     owners[source],
                     owners[target],
                     group,
-                    mode=mode,
                 )
                 replacements[id(child)] = wrapped
                 parent._modules[name] = wrapped
@@ -1215,10 +1015,7 @@ def install_graph_parallel(
         raise ValueError("No supported graph layers found in the model")
     # Used by ARModel.unroll_ckpt_func when model.halo_cache is on.
     model.halo_cache_wrapper = record_and_replay_halos
-    if mode == "owner_valid":
-        mask_owned_reductions(model, owners, group)
-    elif mode == "sharded":
-        shard_model_state(model, owners, normalized, group)
+    shard_model_state(model, owners, normalized, group)
     return counts
 
 

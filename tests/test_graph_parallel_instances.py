@@ -21,7 +21,7 @@ import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
-from types import MethodType, SimpleNamespace
+from types import SimpleNamespace
 
 # Third-party
 import pytest
@@ -31,11 +31,9 @@ import torch.multiprocessing as mp
 
 if __package__:
     from . import test_graph_parallel as original
-    from . import test_graph_parallel_owner_valid as owner_valid
     from . import test_graph_parallel_validation as validation
 else:
     import test_graph_parallel as original
-    import test_graph_parallel_owner_valid as owner_valid
     import test_graph_parallel_validation as validation
 
 
@@ -52,7 +50,7 @@ def _inputs(device, seed):
     )
 
 
-def _check_instances(gp, device, layout, mode, checkpoint):
+def _check_instances(gp, device, layout, checkpoint):
     torch.manual_seed(813)
     parallel, owners = validation._validation_fixture(device)
     parts = layout.ranks_per_instance
@@ -69,23 +67,20 @@ def _check_instances(gp, device, layout, mode, checkpoint):
     parallel = parallel.to(device)
     if checkpoint:
         parallel.grad_checkpointing = True
-        parallel.unroll_ckpt_func = MethodType(
-            owner_valid._real_checkpoint_method(), parallel
-        )
     reference = copy.deepcopy(parallel)
     logged = {}
     type(reference).log_dict = lambda self, dictionary, **_: logged.setdefault(
         id(self), {}
     ).update(dictionary)
     names = gp.state_names(parallel)
-    gp.install_graph_parallel(parallel, owners, group=layout.group, mode=mode)
+    gp.install_graph_parallel(parallel, owners, group=layout.group)
     if list(parallel.state_dict()) == list(reference.state_dict()):
         raise AssertionError("The install no longer renames the state dict")
     gp.keep_serial_state_format(parallel, names)
     gp.wrap_steps_for_training(parallel, layout)
     expected_optimizer = torch.optim.AdamW(reference.parameters(), lr=0.0007)
     actual_optimizer = torch.optim.AdamW(parallel.parameters(), lr=0.0007)
-    label = f"{layout.instances} instances of {parts} ranks, {mode}" + (
+    label = f"{layout.instances} instances of {parts} ranks" + (
         ", checkpointed" if checkpoint else ""
     )
 
@@ -111,7 +106,7 @@ def _check_instances(gp, device, layout, mode, checkpoint):
         actual_optimizer.zero_grad(set_to_none=True)
         batch = _inputs(device, 951 + 10 * step + layout.instance)
         torch.manual_seed(1501 + 10 * step + layout.instance)
-        with owner_valid._CollectiveCounter() as collectives:
+        with original._CollectiveCounter() as collectives:
             actual_loss = parallel.training_step(batch)
         if collectives.count:
             raise AssertionError(f"{label}: collective in the forward pass")
@@ -246,9 +241,8 @@ def _worker(rank, instances, parts, rendezvous, backend):
             raise AssertionError(f"Unexpected layout {layout}")
         if (layout.group is None) != (instances == 1):
             raise AssertionError("One instance must use the whole launch")
-        for mode in ("owner_valid", "sharded"):
-            for checkpoint in (False, True):
-                _check_instances(gp, device, layout, mode, checkpoint)
+        for checkpoint in (False, True):
+            _check_instances(gp, device, layout, checkpoint)
     finally:
         dist.destroy_process_group()
 
