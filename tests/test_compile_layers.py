@@ -74,7 +74,7 @@ def test_compiled_layer_matches_eager(case_index, ckpt):
     assert checkpointing.get_counts()["layer_calls"] == expected
 
 
-def _attention_case(edge_mode):
+def _attention_case(edge_mode, device="cpu"):
     """A same-level attention layer (key_value) or a bipartite one with the
     edge features as score bias, with inputs in float64."""
     edge_index = _same_level_edges()
@@ -101,7 +101,8 @@ def _attention_case(edge_mode):
         _rand(BATCH, count, dim, seed=20 + index)
         for index, (count, dim) in enumerate(zip(rows, dims))
     ]
-    return layer.double().train(), inputs
+    inputs = [value.to(device) for value in inputs]
+    return layer.double().train().to(device), inputs
 
 
 def _attention_forward_backward(layer, inputs):
@@ -124,13 +125,36 @@ def test_attention_layer_has_no_graph_breaks(edge_mode):
     assert report.graph_break_count == 0, report.break_reasons
 
 
+# On the CPU, torch 2.6 cannot generate code for the sum over the edges of a
+# receiver in the softmax (its tiled C++ kernel has no scatter-add), so the
+# compiler stops with an error there. A numerical difference still fails.
+ATTENTION_DEVICES = [
+    pytest.param(
+        "cpu",
+        marks=pytest.mark.xfail(
+            raises=torch._dynamo.exc.BackendCompilerFailed,
+            strict=False,
+            reason="torch 2.6 CPU code generation: no scatter-add in the "
+            "tiled kernel",
+        ),
+    ),
+    pytest.param(
+        "cuda",
+        marks=pytest.mark.skipif(
+            not torch.cuda.is_available(), reason="needs a GPU"
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize("device", ATTENTION_DEVICES)
 @pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
 @pytest.mark.parametrize("ckpt", [False, True])
-def test_compiled_attention_layer_matches_eager(edge_mode, ckpt):
+def test_compiled_attention_layer_matches_eager(edge_mode, ckpt, device):
     """--compile_layers reaches the attention layers of --attention_sites:
     outputs and gradients are unchanged, with and without the per-layer
     checkpoint."""
-    layer, inputs = _attention_case(edge_mode)
+    layer, inputs = _attention_case(edge_mode, device)
     layer.ckpt_inner = ckpt
     reference = _attention_forward_backward(layer, inputs)
     assert compile_layers(layer) == 1
