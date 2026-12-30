@@ -157,6 +157,12 @@ def resolve(args, gpus):
         )
     if args.compile_layers is None:
         args.compile_layers = tuned and torch.cuda.is_available()
+    elif args.compile_layers and not torch.cuda.is_available():
+        raise SystemExit(
+            "ERROR: --compile_layers needs a GPU. On a CPU torch 2.6 compiles "
+            "the sum over the edges of a receiver to wrong values, without an "
+            "error. Leave the option out, or pass --no-compile_layers."
+        )
     if args.n_example_pred is None:
         args.n_example_pred = 0 if args.graph_parallel_gpus else 1
     elif args.n_example_pred and args.graph_parallel_gpus:

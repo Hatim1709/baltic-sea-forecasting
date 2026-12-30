@@ -19,6 +19,10 @@ that forward pass, and is not split. The two then save different numbers of
 tensors, and backward stops with a CheckpointError. ``compile_layers``
 therefore switches the splitting off. Gradients stay the same; a layer hands
 all of its gradients to DDP at once instead of bucket by bucket.
+
+For GPUs only. For a CPU, torch 2.6 vectorizes the sum over the edges of a
+receiver (index_add) without handling two edges with the same receiver in one
+vector: from width 8 on, node values are wrong by about 50 %, without an error.
 """
 
 # Standard library

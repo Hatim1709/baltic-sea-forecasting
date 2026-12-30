@@ -1,9 +1,13 @@
-"""Tests of --compile_layers (neural_lam/compile_layers.py), run on CPU"""
+"""Tests of --compile_layers (neural_lam/compile_layers.py)
+
+Tests that generate code run on a GPU only: for a CPU, torch 2.6 generates
+code that sums the edges of a receiver wrongly (see compile_layers.py), or
+none at all for the attention layer. The others run anywhere.
+"""
 
 # Standard library
 import gc
 import os
-import shutil
 import sys
 import weakref
 
@@ -30,9 +34,9 @@ from test_checkpoint_policy import (  # noqa: E402
     _same_level_edges,
 )
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("g++") is None,
-    reason="torch.compile on CPU needs a C++ compiler",
+needs_gpu = pytest.mark.skipif(
+    not torch.cuda.is_available(),
+    reason="torch 2.6 generates correct code for the layers only on a GPU",
 )
 # Cases: interaction, interaction without edge update, propagation, flexible x2
 CASES = [0, 2, 3]
@@ -41,6 +45,7 @@ CASES = [0, 2, 3]
 @pytest.fixture(autouse=True)
 def _fresh_dynamo():
     torch._dynamo.reset()
+    torch._dynamo.utils.counters.clear()
     yield
     torch._dynamo.reset()
 
@@ -54,11 +59,20 @@ def test_layer_has_no_graph_breaks(case_index):
     assert report.graph_break_count == 0, report.break_reasons
 
 
+def _compiled_graphs():
+    """Number of graphs compiled since the last reset of the counters. Zero
+    means that the layers silently ran uncompiled."""
+    return torch._dynamo.utils.counters["stats"]["unique_graphs"]
+
+
+@needs_gpu
 @pytest.mark.parametrize("case_index", CASES)
 @pytest.mark.parametrize("ckpt", [False, True])
 def test_compiled_layer_matches_eager(case_index, ckpt):
     """Outputs and gradients are unchanged, also under each layer policy"""
     _, layer, inputs = _make_cases()[case_index]
+    layer = layer.cuda()
+    inputs = [x.detach().cuda() for x in inputs]
     layer.ckpt_inner = ckpt
     reference = _forward_backward(layer, inputs)
     assert compile_layers(layer) == 1
@@ -67,6 +81,7 @@ def test_compiled_layer_matches_eager(case_index, ckpt):
     for new_group, ref_group in zip(compiled, reference):
         for new, ref in zip(new_group, ref_group):
             torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+    assert _compiled_graphs() >= 1
     # the audit counters still see every execution (1, or 2 with recompute)
     expected = 1 if ckpt is False else 2
     assert checkpointing.get_counts()["layer_calls"] == expected
@@ -123,17 +138,6 @@ def test_attention_layer_has_no_graph_breaks(edge_mode):
     assert report.graph_break_count == 0, report.break_reasons
 
 
-# The compiled attention layer is checked on a GPU only. On the CPU, torch
-# 2.6 cannot generate code for the sum over the edges of a receiver in the
-# softmax (its tiled C++ kernel has no scatter-add). The error is not
-# tolerated here instead, because a compiler error inside a checkpoint leaves
-# that checkpoint's hooks active in the process, and the tests after it fail.
-needs_gpu = pytest.mark.skipif(
-    not torch.cuda.is_available(),
-    reason="torch 2.6 compiles the attention layer only for a GPU",
-)
-
-
 @needs_gpu
 @pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
 @pytest.mark.parametrize("ckpt", [False, True])
@@ -149,6 +153,7 @@ def test_compiled_attention_layer_matches_eager(edge_mode, ckpt):
     compiled = _attention_forward_backward(layer, inputs)
     for new, ref in zip(compiled, reference):
         torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+    assert _compiled_graphs() >= 1
     assert checkpointing.get_counts()["layer_calls"] == (2 if ckpt else 1)
 
 
@@ -162,12 +167,13 @@ def test_compile_layers_can_be_switched_off_again():
     assert not hasattr(layer, "_forward_impl_eager")
 
 
+@needs_gpu
 def test_stack_under_step_checkpoint_matches_eager_and_all_layers_compile():
     """A processor-like stack of layers, nested in a step-level checkpoint"""
     edge_index = _same_level_edges()
-    seq = utils.make_gnn_seq(edge_index, 10, 1, DIM).double().train()
-    nodes = _rand(BATCH, NUM_NODES, DIM, seed=1)
-    edges = _rand(BATCH, edge_index.shape[1], DIM, seed=2)
+    seq = utils.make_gnn_seq(edge_index, 10, 1, DIM).double().train().cuda()
+    nodes = _rand(BATCH, NUM_NODES, DIM, seed=1).cuda()
+    edges = _rand(BATCH, edge_index.shape[1], DIM, seed=2).cuda()
 
     def run():
         x = nodes.clone().requires_grad_(True)
@@ -184,6 +190,8 @@ def test_stack_under_step_checkpoint_matches_eager_and_all_layers_compile():
     assert torch._dynamo.config.cache_size_limit >= 10
     for new, ref in zip(run(), reference):
         torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+    # Layers of one shape share a compiled graph
+    assert _compiled_graphs() >= 1
 
 
 @pytest.fixture

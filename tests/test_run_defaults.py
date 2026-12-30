@@ -111,6 +111,17 @@ def test_attention_within_a_mesh_level_is_accepted():
     assert build_parser().parse_args(options).attention_sites == sites
 
 
+def test_compiled_layers_are_refused_on_a_cpu(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    args = build_parser().parse_args(["--model", "graph_efm"])
+    assert run_defaults.resolve(args, 1).compile_layers is False
+    args = build_parser().parse_args(
+        ["--model", "graph_efm", "--compile_layers"]
+    )
+    with pytest.raises(SystemExit, match="needs a GPU"):
+        run_defaults.resolve(args, 1)
+
+
 def test_launch_size(monkeypatch):
     def size(*options):
         return run_defaults.launch_size(build_parser().parse_args(options))

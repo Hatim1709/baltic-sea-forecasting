@@ -39,7 +39,9 @@ without compiled layers, as before.
 A run that used N GPUs data-parallel keeps its meaning with
 `--graph_parallel_gpus 0`. The command prints a line saying so.
 
-Compiling needs a C and a C++ compiler. The command checks `CC` and `CXX`
+Compiled layers are for GPUs only; `--compile_layers` is refused on a CPU,
+where torch 2.6 generates code with wrong results. Compiling needs a C and a
+C++ compiler. The command checks `CC` and `CXX`
 before it loads any data. On Piora the gcc module sets `CC` to a file that
 does not exist: use `CC=/usr/bin/gcc CXX=/usr/bin/g++`.
 
