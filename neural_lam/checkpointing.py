@@ -179,7 +179,22 @@ def _run_block(func, *args):
     recommends): its internal values are recomputed from args in backward."""
     if memory_counter is not None:
         return memory_counter.run_block(func, *args)
-    return torch.utils.checkpoint.checkpoint(func, *args, use_reentrant=False)
+    dtype = torch.get_default_dtype()
+
+    def block(*inputs):
+        # Lightning's --precision 64 changes the default data type for the
+        # forward pass only. The recomputation needs it too: it decides the
+        # type of new tensors, among them the marker of a nested checkpoint.
+        current = torch.get_default_dtype()
+        if current == dtype:
+            return func(*inputs)
+        torch.set_default_dtype(dtype)
+        try:
+            return func(*inputs)
+        finally:
+            torch.set_default_dtype(current)
+
+    return torch.utils.checkpoint.checkpoint(block, *args, use_reentrant=False)
 
 
 def run_step_block(func, *args):

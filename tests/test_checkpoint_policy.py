@@ -286,6 +286,34 @@ def test_gnn_sequence_and_nested_checkpointing():
     assert calls[0] == 3
 
 
+def test_recomputation_uses_the_default_dtype_of_the_forward_pass():
+    """Lightning's --precision 64 sets it for the forward pass only; nested
+    checkpoints then stopped in backward with "different metadata"."""
+    layer = nn.Linear(DIM, DIM, dtype=torch.float64)
+    start = _rand(3, DIM, seed=1).requires_grad_(True)
+    seen = []
+
+    def inner(x):
+        seen.append(torch.get_default_dtype())
+        return torch.tanh(layer(x)) * torch.ones(DIM)
+
+    def outer(x):
+        return checkpointing.run_checkpointed(inner, x).sin()
+
+    torch.set_default_dtype(torch.float64)
+    try:
+        loss = checkpointing.run_step_block(outer, start).sum()
+    finally:
+        torch.set_default_dtype(torch.float32)
+    loss.backward()
+    assert len(seen) == 3 and set(seen) == {torch.float64}
+    assert torch.get_default_dtype() == torch.float32
+    expected = torch.autograd.grad(
+        torch.tanh(layer(start)).sin().sum(), start
+    )[0]
+    torch.testing.assert_close(start.grad, expected)
+
+
 def test_update_checkpointing_applies_policy_to_all_layers():
     """ARModel.update_checkpointing sets both the step and layer switches"""
 
