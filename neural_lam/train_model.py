@@ -506,7 +506,7 @@ def build_parser():
         default=None,
         help="Directory or file of the owner plan (owners.pt) with "
         "graph_parallel_gpus parts (default: "
-        "graphs/<graph>/plans/<parts>-gpus/owners.pt)",
+        "graphs/<graph>/plans/n<parts>/owners.pt)",
     )
     parser.add_argument(
         "--graph_parallel_mode",

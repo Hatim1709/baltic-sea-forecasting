@@ -124,7 +124,7 @@ def resolve(args, gpus):
 
 def default_plan(graph_dir, parts):
     """Where a run looks for its owner plan without --graph_parallel_plan"""
-    return Path(graph_dir) / "plans" / f"{parts}-gpus" / "owners.pt"
+    return Path(graph_dir) / "plans" / f"n{parts}" / "owners.pt"
 
 
 def resolve_plan(args, graph_dir):

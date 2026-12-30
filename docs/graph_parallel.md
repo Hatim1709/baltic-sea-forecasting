@@ -52,11 +52,12 @@ Removed, with a message that names the replacement: the runtime modes
 A plan (`owners.pt`) says which GPU owns each grid and mesh node. It belongs
 to one graph and one number of parts; both are checked when it is loaded.
 Without `--graph_parallel_plan` the training command looks for it next to the
-graph, at `<graph>/plans/<parts>-gpus/owners.pt`. If there is none it stops
-at once and says so.
+graph, at `<graph>/plans/n<parts>/owners.pt`. If there is none it stops at
+once and says so.
 
 Plans for real runs come from the partition planner of the project
-repository (METIS on the whole graph with a balance limit of 2 %). The script
+repository (METIS on the whole graph with a balance limit of 2 %), which
+writes this layout with `--output-dir <graph>/plans`. The script
 in this repository, `neural_lam/partition_owners.py`, makes simple two-way
 plans for a first try, for example a geometric one:
 
