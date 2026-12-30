@@ -33,9 +33,16 @@ import torch.distributed as dist
 from torch import nn
 
 # Local
+from .bipartite_attention import BipartiteEdgeAttention
 from .interaction_net import FlexibleNet, InteractionNet
 
 _TAGS = count()
+
+# Layer classes that ``ReceiverOwnedLayer`` can execute. PropagationNet and
+# the static-edge control are InteractionNets. All of them compute the new
+# row of a receiver from that receiver's own incoming edges only; for the
+# attention layer this includes its softmax.
+GRAPH_LAYERS = (InteractionNet, FlexibleNet, BipartiteEdgeAttention)
 
 
 def _group_info(group):
@@ -357,6 +364,12 @@ class ReceiverOwnedLayer(nn.Module):
     Inputs and outputs hold exactly the owned sender, receiver and edge rows,
     in increasing global order; see ``shard_model_state``. No collective is
     issued: remote sender rows come from their owners by halo exchange.
+
+    ``BipartiteEdgeAttention`` runs unchanged on the owned receivers: the
+    softmax of a receiver is taken over its incoming edges, which all live
+    on the rank that owns it, and the remote senders arrive through the same
+    halo exchange as for the other layers (rows of width ``send_dim``; keys
+    and values are projected after the exchange).
     """
 
     def __init__(
@@ -369,13 +382,24 @@ class ReceiverOwnedLayer(nn.Module):
     ):
         super().__init__()
         rank, partition_count = _group_info(group)
-        if not isinstance(layer, (InteractionNet, FlexibleNet)):
-            raise TypeError("Expected an InteractionNet or FlexibleNet layer")
-        if hasattr(layer.edge_mlp, "chunk_sizes") or hasattr(
-            layer.aggr_mlp, "chunk_sizes"
+        if not isinstance(layer, GRAPH_LAYERS):
+            raise TypeError(
+                "Expected an InteractionNet, FlexibleNet or "
+                "BipartiteEdgeAttention layer"
+            )
+        attention = isinstance(layer, BipartiteEdgeAttention)
+        if any(
+            hasattr(getattr(layer, name, None), "chunk_sizes")
+            for name in ("edge_mlp", "aggr_mlp")
         ):
             raise NotImplementedError("SplitMLPs require a separate adapter")
-        if int(layer.num_rec) != len(receiver_owner):
+        if layer.num_rec is None:
+            # Attention layers may leave the receiver count open
+            if layer.min_rec > len(receiver_owner) or layer.min_send > len(
+                sender_owner
+            ):
+                raise ValueError("Ownership has fewer rows than the layer uses")
+        elif int(layer.num_rec) != len(receiver_owner):
             raise ValueError("Receiver ownership disagrees with layer.num_rec")
         self.plan = build_receiver_partition(
             edge_index, sender_owner, receiver_owner, rank, partition_count
@@ -418,8 +442,11 @@ class ReceiverOwnedLayer(nn.Module):
         if isinstance(layer, InteractionNet):
             local_edges[0] += count_rec
         device = layer.edge_index.device
-        layer.edge_index = local_edges.to(device)
-        layer.num_rec = count_rec
+        if attention:
+            layer.replace_edge_index(local_edges.to(device), count_rec)
+        else:
+            layer.edge_index = local_edges.to(device)
+            layer.num_rec = count_rec
         # Keep the index buffers on the layer's device: an adapter installed
         # after ``model.to(device)`` would otherwise copy them from the host
         # in every forward call.
@@ -917,7 +944,8 @@ def _levels(value):
 def install_graph_parallel(
     model, owners: Dict[str, torch.Tensor], group=None, mode="sharded"
 ):
-    """Adapt all existing Interaction/Propagation/Flexible layers in a model.
+    """Adapt all existing Interaction/Propagation/Flexible layers in a model,
+    and the attention layers of ``--attention_sites``.
 
     Owner keys are ``grid``, ``mesh_0``, ``mesh_1``, ... . Each relation is
     matched against the model's loaded global connectivity, preventing an
@@ -971,6 +999,17 @@ def install_graph_parallel(
             edges, owners[source], owners[target], 0, partition_count
         )
         normalized.append((name, edges.detach().cpu(), source, target))
+    # A layer with its own edge list that is left unadapted would index rows
+    # this rank does not store.
+    for module in model.modules():
+        if isinstance(
+            module._buffers.get("edge_index"), torch.Tensor
+        ) and not isinstance(module, GRAPH_LAYERS):
+            raise NotImplementedError(
+                f"Graph-parallel mode has no adapter for {type(module).__name__}"
+                " (for attention use --attention_sites, not "
+                "--decoder_intra_layer attention)"
+            )
     counts = {name: 0 for name, _, _, _ in normalized}
     replacements = {}
 
@@ -978,18 +1017,20 @@ def install_graph_parallel(
         for name, child in list(parent._modules.items()):
             if child is None:
                 continue
-            if isinstance(child, (InteractionNet, FlexibleNet)):
+            if isinstance(child, GRAPH_LAYERS):
                 if id(child) in replacements:
                     parent._modules[name] = replacements[id(child)]
                     continue
                 raw = child.edge_index.detach().cpu().clone()
-                count_rec = int(child.num_rec)
+                # None: an attention layer built without a receiver count.
+                # Its relation is then identified by the edge list alone.
+                count_rec = None if child.num_rec is None else int(child.num_rec)
                 if isinstance(child, InteractionNet):
                     raw[0] -= count_rec
                 matches = [
                     row
                     for row in normalized
-                    if len(owners[row[3]]) == count_rec
+                    if (count_rec is None or len(owners[row[3]]) == count_rec)
                     and torch.equal(row[1], raw)
                 ]
                 if len(matches) != 1:

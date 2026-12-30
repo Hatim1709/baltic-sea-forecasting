@@ -176,6 +176,75 @@ every GPU matrix product (97 instead of 15 microseconds per call on an A100
 with torch 2.6.0+cu124). PyTorch needs it only in deterministic mode; do not
 set it otherwise.
 
+### Sparse attention layers (`--attention_sites`)
+
+The attention layers of `--attention_sites` (`BipartiteEdgeAttention`) run
+through the same adapter as the original layers. No new
+communication is needed:
+
+- The new row of receiver `i` is `h_i' = h_i + MLP([h_i, a_i])` (or
+  `a_i + MLP(...)`), with `a_i = sum_j alpha_ji v_ji` and `alpha_ji` the
+  softmax over the edges into `i`. Every edge lives on the rank that owns its
+  receiver, so the softmax and the sum of one receiver are complete on that
+  rank.
+- Remote senders arrive through the halo exchange, as rows of width
+  `send_dim`. Keys and values are projected after the exchange, on the
+  receiving rank; the exchanged bytes per layer are the same as for the
+  original layer at that site.
+- The layer does not update edge representations. Where it returns them
+  (same-level sites), they are the rows it was given.
+- `--ckpt_policy` reaches the attention layers (`internal` and its nested
+  forms checkpoint the node update of each layer), the halo cache replays
+  their halos, and `--compile_layers` compiles their node update. torch 2.6
+  compiles this layer for GPUs only; on a CPU its code generation stops
+  with an assertion.
+
+A layer class that carries an edge list but has no adapter now stops the
+install before the model is changed. This applies to
+`--decoder_intra_layer attention` (`StaticEdgeAttention`); use
+`--attention_sites decoder.intra` instead.
+
+Gate (float64, 1 to 4 ranks, the checks listed under "Tests" with attention
+layers):
+
+```bash
+python -m pytest --noconftest tests/test_graph_parallel_attention.py -q
+
+NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3,4 \
+  python -m pytest --noconftest tests/test_graph_parallel_attention.py -q
+```
+
+It covers single layers (both residual forms, both edge modes, with and
+without returned edges, open and fixed receiver count, duplicate edges, a
+receiver without edges, an empty edge set, a rank that only sends) and
+GraphEFM with attention at the same-level sites, at all sites, and at all
+sites with `--attention_edge_mode bias`: module outputs, the objective, input
+and parameter gradients, parameters and AdamW state after two updates;
+without checkpointing and with `unroll`, `internal`, `unroll+internal`,
+`latent` and `latent+internal`, with and without the halo cache.
+
+Passed on CPU with Gloo (1 to 4 ranks) and on two A100 with NCCL (1 and 2
+ranks, Piora job 121453).
+
+Training command on two A100 (jobs 121453 and 121454; 1 degree sample data,
+small widths, six updates, the graph on 2 GPUs against 1 GPU, relative L2
+difference of all weights):
+
+| Precision, options | Attention at same-level sites | Attention at all sites | Original layers |
+| --- | --- | --- | --- |
+| float64 | 2.8e-17 | 8.0e-17 | 1.9e-17 |
+| float64, `--ckpt_policy internal` | 2.8e-17 | 8.0e-17 | not run |
+| float32 | 1.7e-4 | 2.5e-4 | 2.4e-4 |
+| float32, `internal`, `--compile_layers` | 1.7e-4 | 2.4e-4 | 2.4e-4 |
+| float32, two forecast steps, `latent+internal` | 1.5e-4 | 1.8e-4 | 2.5e-4 |
+
+The float32 differences are rounding (different summation order on 1 and 2
+GPUs, amplified over six updates at learning rate 1e-3); the original layers
+show the same size.
+
+Not measured: the reference widths, 0.25 degree, more than two GPUs with
+NCCL, update time and memory.
+
 ### Validation
 
 `validation_step(model, batch, batch_idx)` runs the model's own
@@ -602,6 +671,7 @@ and parameter gradients, updated weights and optimizer state.
 | `test_graph_parallel_validation.py` | validation values and the CRPS term |
 | `test_graph_parallel_instances.py` | several instances in one launch |
 | `test_zero1_graph_efm.py`, `test_sharded_adamw.py` | ZeRO-1, clipping, checkpoints with another number of ranks |
+| `test_graph_parallel_attention.py` | the attention layers of `--attention_sites` |
 | `test_auto_checkpoint.py` | the count of stored memory, the choice, agreement of the ranks |
 | `test_run_defaults.py` | every default, its switch, and the messages of removed options |
 

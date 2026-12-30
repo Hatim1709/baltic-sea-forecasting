@@ -13,6 +13,7 @@ import torch
 
 # First-party
 from neural_lam import checkpointing, utils
+from neural_lam.bipartite_attention import BipartiteEdgeAttention
 from neural_lam.compile_layers import compile_layers
 from neural_lam.interaction_net import InteractionNet
 
@@ -69,6 +70,86 @@ def test_compiled_layer_matches_eager(case_index, ckpt):
     # the audit counters still see every execution (1, or 2 with recompute)
     expected = 1 if ckpt is False else 2
     assert checkpointing.get_counts()["layer_calls"] == expected
+
+
+def _attention_case(edge_mode, device="cpu"):
+    """A same-level attention layer (key_value) or a bipartite one with the
+    edge features as score bias, with inputs in float64."""
+    edge_index = _same_level_edges()
+    torch.manual_seed(7)
+    if edge_mode == "key_value":
+        layer = BipartiteEdgeAttention(
+            edge_index, DIM, DIM, DIM, 2, return_edges=True
+        )
+        dims = (DIM, DIM, DIM)
+    else:
+        layer = BipartiteEdgeAttention(
+            edge_index,
+            DIM,
+            2 * DIM,
+            DIM // 2,
+            2,
+            num_rec=NUM_NODES,
+            residual="aggregate",
+            edge_mode="bias",
+        )
+        dims = (DIM, 2 * DIM, DIM // 2)
+    rows = (NUM_NODES, NUM_NODES, edge_index.shape[1])
+    inputs = [
+        _rand(BATCH, count, dim, seed=20 + index)
+        for index, (count, dim) in enumerate(zip(rows, dims))
+    ]
+    inputs = [value.to(device) for value in inputs]
+    return layer.double().train().to(device), inputs
+
+
+def _attention_forward_backward(layer, inputs):
+    leaves = [value.clone().requires_grad_(True) for value in inputs]
+    layer.zero_grad()
+    output = layer(*leaves)
+    nodes = output[0] if isinstance(output, tuple) else output
+    (nodes**2).sum().backward()
+    return (
+        [nodes.detach()]
+        + [leaf.grad.clone() for leaf in leaves]
+        + [parameter.grad.clone() for parameter in layer.parameters()]
+    )
+
+
+@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
+def test_attention_layer_has_no_graph_breaks(edge_mode):
+    layer, inputs = _attention_case(edge_mode)
+    report = torch._dynamo.explain(layer._forward_impl)(*inputs)
+    assert report.graph_break_count == 0, report.break_reasons
+
+
+# The compiled attention layer is checked on a GPU only. On the CPU, torch
+# 2.6 cannot generate code for the sum over the edges of a receiver in the
+# softmax (its tiled C++ kernel has no scatter-add). The error is not
+# tolerated here instead, because a compiler error inside a checkpoint leaves
+# that checkpoint's hooks active in the process, and the tests after it fail.
+needs_gpu = pytest.mark.skipif(
+    not torch.cuda.is_available(),
+    reason="torch 2.6 compiles the attention layer only for a GPU",
+)
+
+
+@needs_gpu
+@pytest.mark.parametrize("edge_mode", ["key_value", "bias"])
+@pytest.mark.parametrize("ckpt", [False, True])
+def test_compiled_attention_layer_matches_eager(edge_mode, ckpt):
+    """--compile_layers reaches the attention layers of --attention_sites:
+    outputs and gradients are unchanged, with and without the per-layer
+    checkpoint."""
+    layer, inputs = _attention_case(edge_mode, "cuda")
+    layer.ckpt_inner = ckpt
+    reference = _attention_forward_backward(layer, inputs)
+    assert compile_layers(layer) == 1
+    checkpointing.reset_counts()
+    compiled = _attention_forward_backward(layer, inputs)
+    for new, ref in zip(compiled, reference):
+        torch.testing.assert_close(new, ref, rtol=1e-7, atol=1e-9)
+    assert checkpointing.get_counts()["layer_calls"] == (2 if ckpt else 1)
 
 
 def test_compile_layers_can_be_switched_off_again():
