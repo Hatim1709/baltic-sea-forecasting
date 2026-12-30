@@ -35,11 +35,9 @@ LOSS_LIMIT = 1e-2
 DIAGNOSES = (
     (
         "does not work with --ckpt_policy",
-        "Known combination: train_model refused it at start-up (nested "
-        "step + per-layer checkpoints with --compile_layers).",
-        "Use the policy without +compile, or unroll / internal / latent "
-        "with +compile. The check job lifts the refusal with "
-        "NJORD_ALLOW_COMPILE_NESTED=1 to test it.",
+        "Known combination: an older train_model refused it at start-up "
+        "(nested step + per-layer checkpoints with --compile_layers).",
+        "Use a current checkout, where compiled nested policies work.",
     ),
     (
         "CheckpointError",
@@ -48,8 +46,8 @@ DIAGNOSES = (
         "pass (A100, torch 2.6: 750 against 585 tensors). Measured so far "
         "only for NESTED policies (step block with per-layer blocks "
         "inside); unroll, internal and latent each work with compile.",
-        "Use this policy without --compile_layers. train_model now refuses "
-        "the nested combinations at once. To repair it: send the traceback "
+        "Use this policy with --no-compile_layers. To repair it: send the "
+        "traceback "
         "(grep -A12 CheckpointError train.log) and the torch version.",
     ),
     (
@@ -63,8 +61,8 @@ DIAGNOSES = (
         "other +compile launches of the same job passed, gcc and triton "
         "are fine and the policy is the cause (seen for the selective "
         "policies on torch 2.8).",
-        "Use this policy without --compile_layers (train_model refuses the "
-        "selective ones at once). To repair it: send the LOG line above and "
+        "Use this policy with --no-compile_layers (the selective ones were "
+        "removed). To repair it: send the LOG line above and "
         "the traceback (grep -a -B3 -A25 BackendCompilerFailed train.log).",
     ),
     (

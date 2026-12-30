@@ -27,6 +27,10 @@ design first, do not extend it after looking at the results):
   variant.
 
 Variant labels are explained in run_ckpt_policy_benchmark.parse_variant.
+
+The studies are finished and their designs are kept as they ran. They contain
+the three selective policies, which train_model no longer has: repeat a study
+on the branch global-model.
 """
 
 # Standard library

@@ -327,7 +327,7 @@ def test_reference_check_accepts_defaults_and_rejects_changes():
     ok, _ = bench.check_reference(module, args(), "off")
     assert ok
     ok, _ = bench.check_reference(
-        module, args(steps=4, width=2048), "selective"
+        module, args(steps=4, width=2048), "latent+internal"
     )
     assert ok  # width and steps are study settings
     ok, text = bench.check_reference(

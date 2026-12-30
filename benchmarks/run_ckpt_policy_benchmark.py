@@ -1,10 +1,10 @@
 """
-Single-GPU benchmark of the four gradient checkpointing policies.
+Single-GPU benchmark of the gradient checkpointing policies.
 
-For every policy in {off, unroll, internal, unroll+internal} (plus selective
-and unroll+selective with --policies; see neural_lam/checkpointing.py) this
-script trains GraphEFM for a few updates in a FRESH Python process, and
-compares time and GPU memory per training update.
+For every policy in {off, unroll, internal, unroll+internal} (others with
+--policies; see neural_lam/checkpointing.py) this script trains GraphEFM for a
+few updates in a FRESH Python process, and compares time and GPU memory per
+training update.
 
 What it does
 ------------
@@ -61,15 +61,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 POLICIES = ("off", "unroll", "internal", "unroll+internal")
-# Selective checkpointing (SAC) policies; not run by default, add them with
-# --policies. They recompute the same layers as the full variants (the
-# counters are identical); what differs is which operations are recomputed.
-SELECTIVE_POLICIES = ("selective", "unroll+selective")
+# Removed from train_model: never the best choice in the finished studies.
+# Known here only to read the results of those studies; not run any more.
+REMOVED_POLICIES = ("selective", "unroll+selective", "latent+selective")
 # Latent cut (GraphEFM only): step-level checkpointing in two blocks per step,
 # encoder | decoder. Same layer recomputation as the unroll counterparts, so
 # layer_calls/layer_blocks are identical; unroll_blocks counts 2 per step.
-LATENT_POLICIES = ("latent", "latent+internal", "latent+selective")
-ALL_POLICIES = POLICIES + SELECTIVE_POLICIES + LATENT_POLICIES
+LATENT_POLICIES = ("latent", "latent+internal")
+RUN_POLICIES = POLICIES + LATENT_POLICIES
+ALL_POLICIES = RUN_POLICIES + REMOVED_POLICIES
 COMPILE_SUFFIX = "+compile"
 WARMUP = 5  # fixed in StepMeasurements (train_model.py)
 
@@ -280,9 +280,15 @@ def training_args(width, steps, policy, measured, extra_args=""):
     args += ["--ckpt_policy", variant["base"]]
     if variant["k"] is not None:
         args += ["--ckpt_unroll_steps", str(variant["k"])]
-    if variant["compile"]:
-        args += ["--compile_layers"]
-    return args + shlex.split(extra_args)
+    # Both spelled out: train_model compiles by default
+    args += [
+        "--compile_layers" if variant["compile"] else "--no-compile_layers"
+    ]
+    extra = shlex.split(extra_args)
+    if "--non_deterministic" not in extra:
+        # This benchmark's own default, as in the finished studies
+        args += ["--deterministic", "on"]
+    return args + extra
 
 
 # ------------------------------------------------- reference workload check
@@ -352,6 +358,8 @@ def check_reference(module, args, policy):
         "--ckpt_policy",
         "--ckpt_unroll_steps",
         "--compile_layers",
+        "--no-compile_layers",
+        "--deterministic",
         "--non_deterministic",
         "--no_checkpoints",  # only keeps the disk free, no effect on timing
     ):
@@ -1142,7 +1150,7 @@ def parse_args(argv=None):
         metavar="VARIANT",
         help="policies to compare; each may carry extras: unroll@k3 "
         "(checkpoint the first 3 steps only; also latent@k3), off+compile "
-        "(--compile_layers). Plain policies: " + ", ".join(ALL_POLICIES),
+        "(--compile_layers). Plain policies: " + ", ".join(RUN_POLICIES),
     )
     parser.add_argument(
         "--seed",
@@ -1263,7 +1271,11 @@ def main(argv=None):
                     " numbers would not be comparable. Fix the flags (see"
                     " above) or pass --skip_reference_check."
                 )
-    for flag in ("--ckpt_unroll_steps", "--compile_layers"):
+    for flag in (
+        "--ckpt_unroll_steps",
+        "--compile_layers",
+        "--no-compile_layers",
+    ):
         if flag in args.extra_args:
             raise SystemExit(
                 f"ERROR: do not pass {flag} through --extra_args; use a "
@@ -1272,6 +1284,12 @@ def main(argv=None):
             )
     for label in args.policies:
         variant = parse_variant(label)
+        if variant["base"] in REMOVED_POLICIES:
+            raise SystemExit(
+                f"ERROR: {label}: the policy {variant['base']} was removed "
+                "from train_model. To repeat a finished study that contains "
+                "it, use the branch global-model."
+            )
         if variant["k"] is not None and variant["k"] >= args.steps:
             raise SystemExit(
                 f"ERROR: {label} needs fewer checkpointed steps than the "

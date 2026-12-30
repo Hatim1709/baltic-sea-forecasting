@@ -49,11 +49,10 @@ def test_every_design_variant_is_valid_for_the_runner():
         assert len(set(stage["variants"])) == len(stage["variants"])
 
 
-def test_design_covers_all_implemented_policies_at_the_main_rollout():
+def test_design_covers_all_policies_of_its_time_at_the_main_rollout():
     main = design.STAGES["t6_main"]["variants"]
-    # The latent cut policies are not part of the study design yet; they run
-    # through the same runner with --policies latent latent+internal ...
-    assert set(runner.ALL_POLICIES) - set(runner.LATENT_POLICIES) <= set(main)
+    # The latent cut policies came later and are in the follow-up studies
+    assert {*runner.POLICIES, "selective", "unroll+selective"} <= set(main)
     assert {f"unroll@k{k}" for k in range(1, 6)} <= set(main)
     compiled = [
         v for v in design.STAGES["t6_compile"]["variants"] if "compile" in v
@@ -106,7 +105,7 @@ def test_followup_variants_are_valid_for_the_runner():
         assert {"latent", "latent+internal"} <= set(stage["variants"])
 
 
-# What torch.compile refuses (neural_lam.checkpointing.compile_conflict)
+# What torch.compile refused when the studies were designed
 COMPILE_BLOCKED = {
     "selective",
     "unroll+internal",

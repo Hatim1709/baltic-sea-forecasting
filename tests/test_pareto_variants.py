@@ -393,8 +393,24 @@ def test_partial_latent_audit(steps, k):
 
 def test_training_args_carry_latent_policy():
     args = bench.training_args(1024, 6, "latent@k2", 20)
+    assert "--no-compile_layers" in args  # compiled layers are the default
+    assert args[args.index("--deterministic") + 1] == "on"
     assert args[args.index("--ckpt_policy") + 1] == "latent"
     assert args[args.index("--ckpt_unroll_steps") + 1] == "2"
+
+
+def test_removed_policies_are_read_but_not_run():
+    for policy in bench.REMOVED_POLICIES:
+        assert bench.parse_variant(policy)["base"] == policy
+        with pytest.raises(SystemExit, match="was removed"):
+            bench.main(
+                ["--dry_run", "--skip_reference_check", "--policies", policy]
+            )
+
+
+def test_determinism_is_passed_explicitly():
+    args = bench.training_args(1024, 2, "off", 20, "--non_deterministic")
+    assert "--deterministic" not in args and "--non_deterministic" in args
 
 
 # ------------------------------------------------------ disk space (12-21)

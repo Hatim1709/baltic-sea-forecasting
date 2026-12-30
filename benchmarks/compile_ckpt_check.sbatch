@@ -4,7 +4,7 @@
 # tensors saved, torch 2.6, T=6, deterministic mode). This job asks which of
 # the circumstances matter, on the student cluster:
 #   A  T=2, deterministic (like the A100 study): every policy, eager and with
-#      compile, including the nested ones that failed before (13 launches)
+#      compile, including the nested ones that failed before (10 launches)
 #   B  T=6 (the A100 failure was at T=6), no `off` (does not fit 16 GiB)
 #   C  T=2 with --non_deterministic (the setting of the follow-up studies)
 # Result of the first run (2026-12-18): only the nested policies fail, see
@@ -38,12 +38,9 @@ verdict() {
     [ "${PIPESTATUS[0]}" = 0 ] || STATUS=1
 }
 
-# train_model refuses the nested policies with compile; lift that to test them
-export NJORD_ALLOW_COMPILE_NESTED=1
 $RUN --output_dir $OUT/A_t2 --steps 2 --policies off off+compile unroll \
   unroll+compile internal internal+compile latent latent+compile \
-  unroll+internal+compile unroll+selective+compile latent+internal+compile \
-  latent+selective+compile selective+compile
+  unroll+internal+compile latent+internal+compile
 verdict A_t2
 if [ "$QUICK" != 1 ]; then
   $RUN --output_dir $OUT/B_t6 --steps 6 --policies unroll unroll+compile \
