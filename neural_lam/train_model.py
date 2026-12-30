@@ -34,9 +34,6 @@ from .compile_layers import compile_layers
 from .phase_lengths import phase_ends
 from .profiling import StepProfiler
 from .weather_dataset import WeatherDataModule
-from .sparse_attention import INTRA_LAYER_TYPES
-from .attention_sites import SITE_CHOICES
-from .bipartite_attention import EDGE_MODES
 
 
 MODELS = {
@@ -362,11 +359,11 @@ def build_parser():
     )
     parser.add_argument(
         "--decoder_intra_layer",
-        type=str,
+        type=run_defaults.decoder_intra_layer,
         default="interaction",
-        choices=INTRA_LAYER_TYPES,
         help="Layer type for the same-level (intra-level) GNN layers of the "
-        "GraphEFM hierarchical decoder (default: interaction)",
+        "GraphEFM hierarchical decoder: interaction or "
+        "interaction_static_edges (default: interaction)",
     )
     parser.add_argument(
         "--attention_heads",
@@ -376,21 +373,20 @@ def build_parser():
     )
     parser.add_argument(
         "--attention_sites",
-        type=str,
+        type=run_defaults.attention_site,
         nargs="*",
         default=[],
-        choices=SITE_CHOICES,
         help="GraphEFM sites that use sparse attention instead of the "
-        "original GNN layer, e.g. decoder.g2m prior.up, or all. Needs "
-        "--attention_heads (default: none)",
+        "original GNN layer, within a mesh level only: decoder.intra, "
+        "prior.intra, encoder.intra. Needs --attention_heads "
+        "(default: none)",
     )
     parser.add_argument(
         "--attention_edge_mode",
-        type=str,
+        type=run_defaults.attention_edge_mode,
         default="key_value",
-        choices=EDGE_MODES,
         help="How edge features enter attention at --attention_sites: added "
-        "to keys and values, or as a per-head score bias (default: key_value)",
+        "to keys and values (key_value, the only choice)",
     )
     parser.add_argument(
         "--output_std",

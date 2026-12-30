@@ -29,6 +29,7 @@ memory decide the rest (`neural_lam/run_defaults.py`,
 | Checkpoint policy | `auto`: the fastest that fits | `--ckpt_policy off`, or any other policy |
 | Deterministic mode | off | `--deterministic on` |
 | Garbage collector | frozen after the first update | `--garbage_collection default` |
+| Sparse attention | off: the original layers everywhere | `--attention_sites decoder.intra prior.intra encoder.intra --attention_heads 4` |
 | Example plots | none if the graph is split, else 1 | `--n_example_pred` |
 
 Evaluation and the other models are not affected: they run data-parallel and
@@ -44,7 +45,11 @@ does not exist: use `CC=/usr/bin/gcc CXX=/usr/bin/g++`.
 
 Removed, with a message that names the replacement: the runtime modes
 `assembled` and `owner_valid`, `--optimizer_sharding zero2`, and the policies
-`selective`, `unroll+selective` and `latent+selective`. The branch
+`selective`, `unroll+selective` and `latent+selective`. Attention is limited
+to layers within a mesh level: other `--attention_sites`,
+`--attention_edge_mode bias` and `--decoder_intra_layer attention` are
+refused. The model classes still support them, and the tests below cover
+them. The branch
 `global-model` still has them, for repeating older measurements.
 
 ## The owner plan

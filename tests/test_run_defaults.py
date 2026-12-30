@@ -87,6 +87,10 @@ def test_options_that_do_not_depend_on_the_launch():
         ("--ckpt_policy", "unroll+selective"),
         ("--ckpt_policy", "latent+selective"),
         ("--optimizer_sharding", "zero2"),
+        ("--attention_sites", "decoder.intra", "decoder.g2m"),
+        ("--attention_sites", "all"),
+        ("--attention_edge_mode", "bias"),
+        ("--decoder_intra_layer", "attention"),
         ("--graph_parallel_mode", "assembled"),
         ("--graph_parallel_mode", "owner_valid"),
     ],
@@ -97,6 +101,14 @@ def test_removed_values_are_refused_with_a_reason(options, capsys):
     assert error.value.code == 2
     message = capsys.readouterr().err
     assert "was removed" in message and "global-model" in message
+
+
+def test_attention_within_a_mesh_level_is_accepted():
+    args = build_parser().parse_args([])
+    assert args.attention_sites == []
+    sites = ["decoder.intra", "prior.intra", "encoder.intra"]
+    options = ["--attention_sites", *sites, "--attention_heads", "4"]
+    assert build_parser().parse_args(options).attention_sites == sites
 
 
 def test_launch_size(monkeypatch):

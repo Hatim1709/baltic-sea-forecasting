@@ -33,7 +33,10 @@ import torch
 
 # Local
 from . import checkpointing
+from .attention_sites import SITE_CHOICES
+from .sparse_attention import INTRA_LAYER_TYPES
 
+SAME_LEVEL_SITES = tuple(s for s in SITE_CHOICES if s.endswith(".intra"))
 REMOVED_ZERO2 = (
     "zero2 was removed: it saved about 1 GiB more than zero1, and the "
     "largest measured model (hidden_dim 3072) fits without it. Use zero1. "
@@ -54,6 +57,51 @@ def ckpt_policy(value):
         return checkpointing.check_policy(value)
     except ValueError as error:
         raise ArgumentTypeError(str(error)) from error
+
+
+def attention_site(value):
+    """argparse type of --attention_sites: within a mesh level only"""
+    if value in SAME_LEVEL_SITES:
+        return value
+    if value in SITE_CHOICES:
+        raise ArgumentTypeError(
+            f"attention at '{value}' was removed from training: with "
+            "attention at all sites the forecasts were worse and the ensemble "
+            f"lost its spread. Use {', '.join(SAME_LEVEL_SITES)}, or the "
+            "branch global-model to repeat an older run"
+        )
+    raise ArgumentTypeError(
+        f"unknown site '{value}' (choose from {', '.join(SAME_LEVEL_SITES)})"
+    )
+
+
+def attention_edge_mode(value):
+    """argparse type of --attention_edge_mode"""
+    if value == "bias":
+        raise ArgumentTypeError(
+            "'bias' was removed from training: only 'key_value' was compared "
+            "with the original layers within a mesh level. The branch "
+            "global-model still has it"
+        )
+    if value != "key_value":
+        raise ArgumentTypeError(f"must be 'key_value', got '{value}'")
+    return value
+
+
+def decoder_intra_layer(value):
+    """argparse type of --decoder_intra_layer"""
+    if value == "attention":
+        raise ArgumentTypeError(
+            "'attention' was removed here: use --attention_sites "
+            "decoder.intra, which also works on several GPUs. The branch "
+            "global-model still has the old layer"
+        )
+    if value not in INTRA_LAYER_TYPES:
+        raise ArgumentTypeError(
+            "must be 'interaction' or 'interaction_static_edges', "
+            f"got '{value}'"
+        )
+    return value
 
 
 def graph_parallel_mode(value):

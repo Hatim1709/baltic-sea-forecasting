@@ -1006,9 +1006,9 @@ def install_graph_parallel(
             module._buffers.get("edge_index"), torch.Tensor
         ) and not isinstance(module, GRAPH_LAYERS):
             raise NotImplementedError(
-                f"Graph-parallel mode has no adapter for {type(module).__name__}"
-                " (for attention use --attention_sites, not "
-                "--decoder_intra_layer attention)"
+                "Graph-parallel mode has no adapter for "
+                f"{type(module).__name__} (for attention use "
+                "--attention_sites, not --decoder_intra_layer attention)"
             )
     counts = {name: 0 for name, _, _, _ in normalized}
     replacements = {}
@@ -1024,7 +1024,9 @@ def install_graph_parallel(
                 raw = child.edge_index.detach().cpu().clone()
                 # None: an attention layer built without a receiver count.
                 # Its relation is then identified by the edge list alone.
-                count_rec = None if child.num_rec is None else int(child.num_rec)
+                count_rec = child.num_rec
+                if count_rec is not None:
+                    count_rec = int(count_rec)
                 if isinstance(child, InteractionNet):
                     raw[0] -= count_rec
                 matches = [
