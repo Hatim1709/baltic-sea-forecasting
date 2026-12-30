@@ -310,6 +310,65 @@ python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
 NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3   python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
 ```
 
+### Sparse attention layers (`--attention_sites`)
+
+The attention layers of `--attention_sites` (`BipartiteEdgeAttention`) run in
+all three modes through the same adapter as the original layers. No new
+communication is needed:
+
+- The new row of receiver `i` is `h_i' = h_i + MLP([h_i, a_i])` (or
+  `a_i + MLP(...)`), with `a_i = sum_j alpha_ji v_ji` and `alpha_ji` the
+  softmax over the edges into `i`. Every edge lives on the rank that owns its
+  receiver, so the softmax and the sum of one receiver are complete on that
+  rank.
+- Remote senders arrive through the halo exchange, as rows of width
+  `send_dim`. Keys and values are projected after the exchange, on the
+  receiving rank; the exchanged bytes per layer are the same as for the
+  original layer at that site.
+- The layer does not update edge representations. Where it returns them
+  (same-level sites), the adapter hands back the tensor it was given. In the
+  assembled mode this saves the all-reduce of the edge rows; in owner-valid
+  mode the rows of other ranks keep their input value instead of zero, which
+  the mode allows (only owned rows are defined).
+- `--ckpt_policy` reaches the attention layers (`internal` and its nested
+  forms checkpoint the node update of each layer), the halo cache replays
+  their halos, and `--compile_layers` compiles their node update.
+
+Before this, a model with attention sites was not usable in graph-parallel
+mode: attention layers were left without an adapter. With attention at some
+sites, the assembled mode computed them on every rank in full, the sharded
+mode stopped with `edge_index has an index outside the given nodes`, and the
+owner-valid mode ran and returned a wrong objective without an error (0.7 %
+off in the test fixture, two ranks). With attention at all sites the install
+stopped with `No supported graph layers found`.
+
+A layer class that carries an edge list but has no adapter now stops the
+install before the model is changed. This applies to
+`--decoder_intra_layer attention` (`StaticEdgeAttention`); use
+`--attention_sites decoder.intra` instead.
+
+Gate (float64, 1 to 4 ranks, `rtol=2e-8, atol=2e-9`, the checks of the two
+gates above with attention layers):
+
+```bash
+python -m pytest --noconftest tests/test_graph_parallel_attention.py -q
+
+NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3,4 \
+  python -m pytest --noconftest tests/test_graph_parallel_attention.py -q
+```
+
+It covers single layers (both residual forms, both edge modes, with and
+without returned edges, open and fixed receiver count, duplicate edges, a
+receiver without edges, an empty edge set, a rank that only sends) and
+GraphEFM with attention at the same-level sites, at all sites, and at all
+sites with `--attention_edge_mode bias`: module outputs, the objective, input
+and parameter gradients, parameters and AdamW state after two updates;
+without checkpointing and with `unroll`, `internal`, `unroll+internal`,
+`selective`, `latent` and `latent+internal`, with and without the halo cache.
+
+Measured so far on CPU with Gloo only. Not measured: CUDA with NCCL, the
+real graph and data, update time and memory.
+
 ### Validation in both modes
 
 `validation_step(model, batch, batch_idx)` runs the model's own

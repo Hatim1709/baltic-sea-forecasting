@@ -6,7 +6,7 @@ import torch_geometric as pyg
 from torch import nn
 
 # Local
-from . import utils
+from . import checkpointing, utils
 
 EDGE_MODES = ("key_value", "bias")
 RESIDUAL_MODES = ("receiver", "aggregate")
@@ -45,6 +45,10 @@ class BipartiteEdgeAttention(nn.Module):
     distinct. The node MLP is the one used by InteractionNet and FlexibleNet
     (LayerNorm on its output).
     """
+
+    # Per-layer gradient checkpointing, off by default. Switched on for all
+    # layers by checkpointing.set_internal_checkpointing (--ckpt_policy).
+    ckpt_inner = False
 
     # pylint: disable-next=too-many-arguments
     def __init__(
@@ -129,6 +133,25 @@ class BipartiteEdgeAttention(nn.Module):
             [rec_dim + out_dim] + [out_dim] * (hidden_layers + 1)
         )
 
+    def replace_edge_index(self, edge_index, num_rec=None):
+        """
+        Use another edge list from now on, e.g. the edges of one rank in
+        graph_parallel.ReceiverOwnedLayer. The weights do not depend on it.
+
+        edge_index: (2, M), row 0 indexes senders and row 1 receivers, both
+            starting at 0
+        num_rec: number of receiver nodes that forward then expects, or None
+        """
+        if edge_index.ndim != 2 or edge_index.shape[0] != 2:
+            raise ValueError("edge_index must have shape (2, M)")
+        has_edges = edge_index.numel() > 0
+        self.min_send = int(edge_index[0].max()) + 1 if has_edges else 0
+        self.min_rec = int(edge_index[1].max()) + 1 if has_edges else 0
+        self.num_rec = None if num_rec is None else int(num_rec)
+        if self.num_rec is not None and self.num_rec < self.min_rec:
+            raise ValueError("edge_index has a receiver index >= num_rec")
+        self.edge_index = edge_index.detach().to(self.edge_index.device)
+
     def forward(self, send_rep, rec_rep, edge_rep, emb=None):
         """
         send_rep: (..., N_send, send_dim), sender node representations
@@ -139,6 +162,11 @@ class BipartiteEdgeAttention(nn.Module):
         Returns:
         rec_rep: (..., N_rec, out_dim), updated receiver representations
         (if return_edges) edge_rep: the unchanged input edge representations
+
+        With per-layer checkpointing on (ckpt_inner) the node update runs as
+        one checkpointed block, as in InteractionNet.forward: the per-edge
+        tensors are recomputed in backward instead of kept. The edge
+        representations are passed through outside the block.
         """
         num_rec = rec_rep.shape[-2]
         if self.num_rec is not None and num_rec != self.num_rec:
@@ -148,6 +176,34 @@ class BipartiteEdgeAttention(nn.Module):
         if num_rec < self.min_rec or send_rep.shape[-2] < self.min_send:
             raise ValueError("edge_index has an index outside the given nodes")
 
+        if checkpointing.internal_active(self):
+            new_rec_rep = checkpointing.run_checkpointed(
+                self._run_layer,
+                send_rep,
+                rec_rep,
+                edge_rep,
+                emb,
+                selective=self.ckpt_inner == checkpointing.SELECTIVE,
+            )
+        else:
+            new_rec_rep = self._run_layer(send_rep, rec_rep, edge_rep, emb)
+
+        if self.return_edges:
+            return new_rec_rep, edge_rep
+        return new_rec_rep
+
+    def _run_layer(self, send_rep, rec_rep, edge_rep, emb=None):
+        """Run the layer computation and count it (see checkpointing.py)"""
+        checkpointing.count_layer_call()
+        return self._forward_impl(send_rep, rec_rep, edge_rep, emb)
+
+    def _forward_impl(self, send_rep, rec_rep, edge_rep, emb=None):
+        """
+        The node update, with the arguments of forward. Returns the updated
+        receiver representations (..., N_rec, out_dim) only. This is the part
+        that --compile_layers compiles (compile_layers.py).
+        """
+        num_rec = rec_rep.shape[-2]
         sender, receiver = self.edge_index
         head_shape = (self.num_heads, self.head_dim)
 
@@ -184,10 +240,5 @@ class BipartiteEdgeAttention(nn.Module):
 
         update = self.aggr_mlp(torch.cat((rec_rep, aggr), dim=-1), emb)
         if self.residual == "receiver":
-            new_rec_rep = rec_rep + update
-        else:
-            new_rec_rep = aggr + update
-
-        if self.return_edges:
-            return new_rec_rep, edge_rep
-        return new_rec_rep
+            return rec_rep + update
+        return aggr + update

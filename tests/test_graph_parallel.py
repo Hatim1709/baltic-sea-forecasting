@@ -213,42 +213,63 @@ def _edge_tensor(pairs, device):
     return torch.tensor(pairs, dtype=torch.long, device=device).t().contiguous()
 
 
-def _check_one_layer(gp, case, device):
+def _build_layer(case, edge_index, receiver_count):
+    """The serial layer of a test case, built by the original constructors."""
     # First-party
+    from neural_lam.bipartite_attention import BipartiteEdgeAttention
     from neural_lam.interaction_net import (
         FlexibleNet,
         InteractionNet,
         PropagationNet,
     )
 
-    torch.manual_seed(case.get("seed", 31))
-    edge_index = _edge_tensor(case["pairs"], device)
-    sender_owner = torch.tensor(case["send_owner"], dtype=torch.long)
-    receiver_owner = torch.tensor(case["recv_owner"], dtype=torch.long)
     send_dim, rec_dim, edge_dim = case.get("dims", (4, 4, 4))
+    if case["kind"] == "attention":
+        return BipartiteEdgeAttention(
+            edge_index,
+            send_dim,
+            rec_dim,
+            edge_dim,
+            case["heads"],
+            hidden_layers=1,
+            # None: the receiver count is left open, as at the same-level,
+            # up and down sites of GraphEFM
+            num_rec=receiver_count if case.get("fixed_num_rec", True) else None,
+            residual=case["residual"],
+            edge_mode=case["edge_mode"],
+            return_edges=case["return_edges"],
+        )
     if case["kind"] == "flexible":
-        original = FlexibleNet(
+        return FlexibleNet(
             edge_index,
             send_dim,
             rec_dim,
             edge_dim,
             hidden_layers=1,
-            num_rec=len(receiver_owner),
+            num_rec=receiver_count,
             propagation=case["propagation"],
             aggr=case["aggregation"],
         )
-    else:
-        layer_class = (
-            InteractionNet if case["kind"] == "interaction" else PropagationNet
-        )
-        original = layer_class(
-            edge_index,
-            send_dim,
-            hidden_layers=1,
-            num_rec=len(receiver_owner),
-            aggr=case["aggregation"],
-            update_edges=case["update_edges"],
-        )
+    layer_class = (
+        InteractionNet if case["kind"] == "interaction" else PropagationNet
+    )
+    return layer_class(
+        edge_index,
+        send_dim,
+        hidden_layers=1,
+        num_rec=receiver_count,
+        aggr=case["aggregation"],
+        update_edges=case["update_edges"],
+    )
+
+
+def _check_one_layer(gp, case, device):
+    torch.manual_seed(case.get("seed", 31))
+    edge_index = _edge_tensor(case["pairs"], device)
+    sender_owner = torch.tensor(case["send_owner"], dtype=torch.long)
+    receiver_owner = torch.tensor(case["recv_owner"], dtype=torch.long)
+    send_dim, rec_dim, edge_dim = case.get("dims", (4, 4, 4))
+    original = _build_layer(case, edge_index, len(receiver_owner))
     original = original.to(device=device, dtype=torch.float64)
     reference = copy.deepcopy(original)
     parallel = gp.ReceiverOwnedLayer(
@@ -515,7 +536,11 @@ def set_policy(model, policy, ar_steps=2):
     model.update_checkpointing(ar_steps)
 
 
-def _graph_efm_fixture(device):
+def _graph_efm_fixture(device, hidden_dim=5, **site_options):
+    """hidden_dim: width of the mesh levels above the first and of all mesh
+    edges. site_options: attention_sites, attention_heads and
+    attention_edge_mode of the three sub-models (default: original layers).
+    """
     # First-party
     from neural_lam import utils
 
@@ -600,20 +625,48 @@ def _graph_efm_fixture(device):
     model.g2m_embedder = utils.make_mlp([2, 2, 2])
     model.m2g_embedder = utils.make_mlp([2, 2, 2])
     model.mesh_embedders = torch.nn.ModuleList(
-        [utils.make_mlp([3, 3, 3]), utils.make_mlp([3, 5, 5])]
+        [
+            utils.make_mlp([3, 3, 3]),
+            utils.make_mlp([3, hidden_dim, hidden_dim]),
+        ]
     )
     model.m2m_embedders = torch.nn.ModuleList(
-        [utils.make_mlp([2, 5, 5]), utils.make_mlp([2, 5, 5])]
+        [
+            utils.make_mlp([2, hidden_dim, hidden_dim]),
+            utils.make_mlp([2, hidden_dim, hidden_dim]),
+        ]
     )
-    model.mesh_up_embedders = torch.nn.ModuleList([utils.make_mlp([2, 5, 5])])
-    model.mesh_down_embedders = torch.nn.ModuleList([utils.make_mlp([2, 5, 5])])
+    model.mesh_up_embedders = torch.nn.ModuleList(
+        [utils.make_mlp([2, hidden_dim, hidden_dim])]
+    )
+    model.mesh_down_embedders = torch.nn.ModuleList(
+        [utils.make_mlp([2, hidden_dim, hidden_dim])]
+    )
     encoder_type = modules["hi_graph_latent_encoder"].HiGraphLatentEncoder
-    encoder_arguments = (3, g2m, [mesh0, mesh1], [up], 5, 4, 3, 2, 2)
+    encoder_arguments = (
+        3,
+        g2m,
+        [mesh0, mesh1],
+        [up],
+        hidden_dim,
+        4,
+        3,
+        2,
+        2,
+    )
     model.encoder = encoder_type(
-        *encoder_arguments, output_dist="diagonal", num_grid_con_mesh_nodes=5
+        *encoder_arguments,
+        output_dist="diagonal",
+        num_grid_con_mesh_nodes=5,
+        submodel="encoder",
+        **site_options,
     )
     model.prior_model = encoder_type(
-        *encoder_arguments, output_dist="diagonal", num_grid_con_mesh_nodes=5
+        *encoder_arguments,
+        output_dist="diagonal",
+        num_grid_con_mesh_nodes=5,
+        submodel="prior",
+        **site_options,
     )
     model.decoder = modules["hi_graph_latent_decoder"].HiGraphLatentDecoder(
         g2m,
@@ -621,7 +674,7 @@ def _graph_efm_fixture(device):
         m2g,
         [up],
         [down],
-        5,
+        hidden_dim,
         4,
         3,
         2,
@@ -630,6 +683,7 @@ def _graph_efm_fixture(device):
         2,
         num_grid_con_mesh_nodes=5,
         num_interior_nodes=6,
+        **site_options,
     )
     owners = {
         "grid": torch.tensor([0, 0, 1, 1, 0, 1]),
@@ -654,9 +708,10 @@ def _capture_model_outputs(model):
     return captured
 
 
-def _check_graph_efm(gp, device, optimizer_class=None):
+def _check_graph_efm(gp, device, optimizer_class=None, fixture=None):
+    """fixture: keyword arguments of _graph_efm_fixture (attention sites)."""
     torch.manual_seed(812)
-    parallel, owners = _graph_efm_fixture(device)
+    parallel, owners = _graph_efm_fixture(device, **(fixture or {}))
     if dist.get_world_size() != 2:
         owners = {
             name: torch.arange(value.numel()) % dist.get_world_size()

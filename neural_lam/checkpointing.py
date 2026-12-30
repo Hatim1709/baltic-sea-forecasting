@@ -29,9 +29,10 @@ Where checkpoints can be placed
   the embedding of the static graph features is computed in both blocks.
   Only models with a latent split (GraphEFM) support it.
 * ``internal`` -- around every single GNN layer (``InteractionNet``,
-  ``PropagationNet``, ``FlexibleNet``). Only the inputs/outputs of each layer
-  are kept, so the peak is the size of ONE layer's internals, at the price of
-  one extra forward pass.
+  ``PropagationNet``, ``FlexibleNet`` and the attention layers of
+  ``--attention_sites``, ``BipartiteEdgeAttention``). Only the inputs/outputs
+  of each layer are kept, so the peak is the size of ONE layer's internals,
+  at the price of one extra forward pass.
 
 Policies (the value of ``--ckpt_policy``)
 -----------------------------------------
