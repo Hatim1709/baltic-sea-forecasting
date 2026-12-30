@@ -1,6 +1,6 @@
 """
-Tests of the latent-split checkpoint policies (--ckpt_policy latent,
-latent+internal, latent+selective).
+Tests of the latent-split checkpoint policies (--ckpt_policy latent and
+latent+internal).
 
 The policy logic needs no data. The model tests build a small GraphEFM from
 the 1 degree config (like tests/test_graph_crps_stochasticity.py, slow on
@@ -21,7 +21,7 @@ from torch import nn
 from neural_lam import checkpointing
 from neural_lam.models.ar_model import ARModel
 
-LATENT = ("latent", "latent+internal", "latent+selective")
+LATENT = ("latent", "latent+internal")
 needs_data = pytest.mark.skipif(
     not Path("data/global_ocean_1_density.yaml").exists(),
     reason="needs the 1 degree data of the training scripts",
@@ -33,12 +33,11 @@ needs_data = pytest.mark.skipif(
     [
         ("latent", (True, False)),
         ("latent+internal", (True, True)),
-        ("latent+selective", (True, checkpointing.SELECTIVE)),
     ],
 )
 def test_latent_policy_flags(policy, expected):
     # Step-level on, even for a single step, like "unroll"
-    assert checkpointing.policy_flags(policy, False, 1) == expected
+    assert checkpointing.policy_flags(policy) == expected
     assert checkpointing.uses_latent_split(policy)
     assert policy in checkpointing.CKPT_POLICIES
 
@@ -53,6 +52,7 @@ def test_other_policies_do_not_cut_at_the_latent(policy):
 
 class _Stub(nn.Module):
     update_checkpointing = ARModel.update_checkpointing
+    _policy_in_use = ARModel._policy_in_use
 
     def __init__(self, policy, supports):
         super().__init__()
@@ -69,6 +69,10 @@ def test_unsupported_model_rejects_latent_policies():
     stub = _Stub("latent", supports=True)
     stub.update_checkpointing(1)
     assert stub.grad_checkpointing is True and stub.ckpt_latent is True
+    # "auto" before a policy is chosen: the smallest one the model supports
+    stub = _Stub("auto", supports=True)
+    stub.update_checkpointing(1)
+    assert stub.ckpt_latent is True
     stub = _Stub("unroll", supports=False)  # other policies unaffected
     stub.update_checkpointing(1)
     assert stub.grad_checkpointing is True and stub.ckpt_latent is False

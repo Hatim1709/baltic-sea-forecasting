@@ -142,25 +142,44 @@ def _count_edge_mlp_calls(layer):
 
 
 @pytest.mark.parametrize(
-    "policy, force, steps, expected",
+    "policy, expected",
     [
-        # auto = behaviour before --ckpt_policy existed
-        ("auto", False, 1, (False, False)),
-        ("auto", False, 2, (True, False)),
-        ("auto", True, 1, (True, False)),
-        ("off", True, 7, (False, False)),
-        ("unroll", False, 1, (True, False)),
-        ("internal", False, 5, (False, True)),
-        ("unroll+internal", False, 1, (True, True)),
+        ("off", (False, False)),
+        ("unroll", (True, False)),
+        ("internal", (False, True)),
+        ("unroll+internal", (True, True)),
     ],
 )
-def test_policy_flags(policy, force, steps, expected):
-    assert checkpointing.policy_flags(policy, force, steps) == expected
+def test_policy_flags(policy, expected):
+    assert checkpointing.policy_flags(policy) == expected
 
 
-def test_policy_flags_unknown_policy():
-    with pytest.raises(ValueError):
-        checkpointing.policy_flags("everything", False, 1)
+def test_unknown_removed_and_open_policies_have_no_flags():
+    with pytest.raises(ValueError, match="Unknown"):
+        checkpointing.policy_flags("everything")
+    for policy in ("selective", "unroll+selective", "latent+selective"):
+        assert policy not in checkpointing.CKPT_POLICIES
+        with pytest.raises(ValueError, match="was removed"):
+            checkpointing.policy_flags(policy)
+    with pytest.raises(ValueError, match="chosen"):
+        checkpointing.policy_flags("auto")
+
+
+@pytest.mark.parametrize(
+    "steps, latent_split, force, expected",
+    [
+        # Models without a latent split keep their earlier behaviour
+        (1, False, False, "off"),
+        (2, False, False, "unroll"),
+        (1, False, True, "unroll"),
+        # GraphEFM: the smallest policy until one is chosen
+        (1, True, False, "latent+internal"),
+        (6, True, False, "latent+internal"),
+    ],
+)
+def test_auto_before_a_policy_is_chosen(steps, latent_split, force, expected):
+    policy = checkpointing.policy_before_choice(steps, latent_split, force)
+    assert policy == expected
 
 
 def test_internal_checkpointing_is_off_by_default():
@@ -274,6 +293,8 @@ def test_update_checkpointing_applies_policy_to_all_layers():
         """Minimal stand-in with the attributes update_checkpointing uses"""
 
         update_checkpointing = ARModel.update_checkpointing
+        _policy_in_use = ARModel._policy_in_use
+        supports_latent_split = False
 
         def __init__(self, policy, force):
             super().__init__()
@@ -476,84 +497,6 @@ def test_hierarchical_decoder_unchanged_by_checkpointing():
 
 
 @pytest.mark.parametrize(
-    "policy,expected",
-    [
-        ("selective", (False, checkpointing.SELECTIVE)),
-        ("unroll+selective", (True, checkpointing.SELECTIVE)),
-    ],
-)
-def test_selective_policy_flags(policy, expected):
-    assert checkpointing.policy_flags(policy, False, 1) == expected
-
-
-@pytest.mark.parametrize("case_index", range(5))
-def test_selective_results_unchanged(case_index):
-    """Selective checkpointing must not change outputs or gradients"""
-    _, layer, inputs = _make_cases()[case_index]
-    ref_out, ref_in_grads, ref_param_grads = _forward_backward(layer, inputs)
-
-    layer.ckpt_inner = checkpointing.SELECTIVE
-    out, in_grads, param_grads = _forward_backward(layer, inputs)
-    for new, ref in zip(
-        out + in_grads + param_grads, ref_out + ref_in_grads + ref_param_grads
-    ):
-        torch.testing.assert_close(new, ref, rtol=1e-10, atol=1e-12)
-
-
-def _count_ops(layer, inputs):
-    """
-    Number of times each low-level operation runs in one forward+backward,
-    as {op name: count}, measured with a dispatch-level counter.
-    """
-    # Third-party
-    from torch.utils._python_dispatch import TorchDispatchMode
-
-    counts = {}
-
-    class Counter(TorchDispatchMode):
-        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
-            counts[str(func)] = counts.get(str(func), 0) + 1
-            return func(*args, **(kwargs or {}))
-
-    with Counter():
-        _forward_backward(layer, inputs)
-    return counts
-
-
-def _matmul_count(counts):
-    """Executions of the forward matrix multiplications (mm/addmm/bmm)"""
-    names = {str(op) for op in checkpointing.SAVED_OPS}
-    return sum(n for name, n in counts.items() if name in names)
-
-
-@pytest.mark.parametrize("case_index", range(5))
-def test_selective_saves_matmuls_but_recomputes_cheap_ops(case_index):
-    """
-    Plain: every operation runs once in the forward pass. Full per-layer
-    checkpointing: the forward matmuls run twice. Selective: the forward
-    matmuls run only once (their results are kept) while the cheap
-    operations (the LayerNorm) are still recomputed.
-    """
-    _, layer, inputs = _make_cases()[case_index]
-    plain = _count_ops(layer, inputs)
-
-    layer.ckpt_inner = True
-    full = _count_ops(layer, inputs)
-
-    layer.ckpt_inner = checkpointing.SELECTIVE
-    selective = _count_ops(layer, inputs)
-
-    # backward matmuls are counted in all three runs; the difference between
-    # runs is exactly the recomputed forward matmuls
-    assert _matmul_count(selective) == _matmul_count(plain)
-    assert _matmul_count(full) > _matmul_count(plain)
-
-    norm = "aten.native_layer_norm.default"
-    assert full[norm] == 2 * plain[norm]
-    assert selective[norm] == 2 * plain[norm]
-
-
-@pytest.mark.parametrize(
     "step,k,expected",
     [
         (None, 2, True),
@@ -611,72 +554,3 @@ def test_partial_unroll_counts_blocks_and_keeps_results(k):
     assert results[1][2] == 0
     assert results[0][0] == pytest.approx(results[1][0])
     torch.testing.assert_close(results[0][1], results[1][1])
-
-
-def _held_after_forward_mib(mode, steps):
-    """MiB of tensors alive in Python objects after a step-checkpointed
-    forward pass (before backward), not counting inputs and parameters."""
-    # Standard library
-    import gc
-
-    edge_index = _same_level_edges(num_nodes=200, num_extra=1000)
-    torch.manual_seed(0)
-    seq = utils.make_gnn_seq(edge_index, 3, 1, 32).train()
-    checkpointing.set_internal_checkpointing(seq, mode)
-    x = torch.randn(1, 200, 32, requires_grad=True)
-    edges = torch.randn(1, edge_index.shape[1], 32)
-    skip = {
-        t.untyped_storage().data_ptr()
-        for t in list(seq.parameters()) + [x, edges]
-    }
-    hidden = x
-    for _ in range(steps):
-        hidden = torch.utils.checkpoint.checkpoint(
-            lambda h: seq(h, edges)[0], hidden, use_reentrant=False
-        )
-    gc.collect()
-    seen = {}
-    for obj in gc.get_objects():
-        if torch.is_tensor(obj):
-            ptr = obj.untyped_storage().data_ptr()
-            if ptr not in skip:
-                seen[ptr] = obj.untyped_storage().nbytes()
-    hidden.sum().backward()
-    return sum(seen.values()) / 2**20
-
-
-def test_nested_selective_keeps_matmul_outputs_of_every_step():
-    """
-    Why `unroll+selective` memory grows with the number of forecast steps:
-    the matmul outputs kept by the inner selective checkpoints live in the
-    checkpoint's own cache, which the outer step checkpoint does not release
-    before backward. Plain `unroll` (and `unroll+internal`) keep only the small
-    state between steps.
-    """
-    growth = {}
-    for name, mode in [
-        ("unroll", False),
-        ("unroll+internal", True),
-        ("unroll+selective", checkpointing.SELECTIVE),
-    ]:
-        growth[name] = (
-            _held_after_forward_mib(mode, 4) - _held_after_forward_mib(mode, 2)
-        ) / 2
-    assert growth["unroll"] < 0.1
-    assert growth["unroll+internal"] < 0.1
-    assert growth["unroll+selective"] > 10 * max(growth["unroll"], 0.01)
-
-
-def test_compile_is_refused_for_selective_policies_only(
-    monkeypatch,
-):
-    monkeypatch.delenv(checkpointing.COMPILE_NESTED_OVERRIDE, raising=False)
-    refused = {"selective", "unroll+selective", "latent+selective"}
-    for policy in checkpointing.CKPT_POLICIES:
-        conflict = checkpointing.compile_conflict(policy, False, 2)
-        assert (conflict is not None) == (policy in refused), policy
-        if conflict:
-            assert "Fix:" in conflict and policy in conflict
-    monkeypatch.setenv(checkpointing.COMPILE_NESTED_OVERRIDE, "1")
-    assert checkpointing.compile_conflict("selective") is None
-

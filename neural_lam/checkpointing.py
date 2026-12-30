@@ -14,11 +14,11 @@ Where checkpoints can be placed
 * ``unroll``   -- around one whole forecast step (this existed before, see
   ``ARModel.unroll_ckpt_func``). The memory kept between steps is small, but
   while one step is recomputed all of its internal values exist at once.
-  Remark (not implemented, behaviour unchanged): checkpointing the LAST
-  forecast step is wasted work. Backward starts with that step, so its stored
-  values would be used and freed at once, and the peak stays the same; only
-  the forward pass is run twice for nothing. ``--ckpt_unroll_steps T-1`` skips
-  it (measured on A100: 7 % faster at T=6, 22 % at T=2, same memory).
+  Checkpointing the LAST forecast step is wasted work: backward starts with
+  that step, so its stored values would be used and freed at once, and the
+  peak stays the same; only the forward pass is run twice for nothing.
+  ``--ckpt_unroll_steps T-1`` skips it (measured on A100: 7 % faster at T=6,
+  22 % at T=2, same memory), and ``auto`` never checkpoints it.
 * ``latent``   -- like ``unroll``, but every forecast step is cut into TWO
   checkpointed blocks at the latent variable of GraphEFM: block 1 is the
   encoder (embeddings + encoder, ending in the mean and standard deviation of
@@ -35,134 +35,91 @@ Where checkpoints can be placed
 
 Policies (the value of ``--ckpt_policy``)
 -----------------------------------------
-``auto``             Previous behaviour: step-level checkpointing when more
-                     than one step is unrolled, or when ``--grad_checkpointing``
-                     is given. No internal checkpoints. This is the default, so
-                     nothing changes unless a policy is asked for.
+``auto``             The default: the fastest policy that fits into the GPU's
+                     memory. ``auto_checkpoint.py`` chooses it at the first
+                     update of every training phase, for models with a latent
+                     split (GraphEFM); until then the policy with the smallest
+                     memory applies. Other models use step-level checkpointing
+                     when more than one step is unrolled.
 ``off``              No checkpointing at all (even for multi-step rollouts).
 ``unroll``           Step-level checkpointing, also for 1-step phases.
 ``internal``         Per-GNN-layer checkpointing only.
-``unroll+internal``  Both, nested. Smallest memory, but the forward pass is
-                     recomputed twice, so the slowest.
+``unroll+internal``  Both, nested. The forward pass is recomputed twice.
 ``latent``           Step-level checkpointing with the two-block latent cut
                      (see above). Same recomputation as ``unroll``, lower peak.
-``latent+internal``  Latent cut with per-layer checkpoints nested inside.
-``latent+selective`` Latent cut with selective layers nested inside.
-``selective``        Like ``internal``, but with *selective* activation
-                     checkpointing (SAC, PyTorch >= 2.5): inside each GNN layer
-                     the outputs of the expensive matrix multiplications (the
-                     Linear layers of the edge/node MLPs) are KEPT, and only
-                     the cheap operations (gathering node values onto edges,
-                     concatenation, SiLU, LayerNorm, summing over edges) are
-                     recomputed. Less recompute time than ``internal``, more
-                     memory.
-``unroll+selective`` Step-level checkpointing with the selective layers nested.
+``latent+internal``  Latent cut with per-layer checkpoints nested inside. The
+                     smallest memory, but the forward pass is recomputed
+                     twice, so the slowest.
+
+``selective``, ``unroll+selective`` and ``latent+selective`` were removed: they
+were never the best choice in any measured setting, and their layers cannot be
+compiled.
 
 Checkpointing is only ever active while training with gradients enabled, never
 in evaluation or under ``torch.no_grad()``.
 """
 
-# Standard library
-import os
-from functools import partial
-
 # Third-party
 import torch
 import torch.utils.checkpoint
-from torch.utils.checkpoint import (
-    CheckpointPolicy,
-    create_selective_checkpoint_contexts,
-)
 
-CKPT_POLICIES = (
-    "auto",
-    "off",
-    "unroll",
-    "internal",
-    "unroll+internal",
-    "selective",
-    "unroll+selective",
-    "latent",
-    "latent+internal",
-    "latent+selective",
-)
-# Value of a layer's ``ckpt_inner`` switch for selective checkpointing
-# (plain True means ordinary full per-layer checkpointing)
-SELECTIVE = "selective"
-
-# policy -> (unroll checkpointing, internal checkpointing); "auto" is special
+# policy -> (step-level checkpointing, per-layer checkpointing)
 _FIXED_POLICIES = {
     "off": (False, False),
     "unroll": (True, False),
     "internal": (False, True),
     "unroll+internal": (True, True),
-    "selective": (False, SELECTIVE),
-    "unroll+selective": (True, SELECTIVE),
     # The latent cut is step-level checkpointing with two blocks per step, so
     # the first switch is True as for "unroll"; uses_latent_split tells the
     # model to cut the step.
     "latent": (True, False),
     "latent+internal": (True, True),
-    "latent+selective": (True, SELECTIVE),
 }
+CKPT_POLICIES = ("auto", *_FIXED_POLICIES)
+REMOVED_POLICIES = ("selective", "unroll+selective", "latent+selective")
 
 
-def policy_flags(policy, force_unroll, ar_steps_train):
+def check_policy(policy):
+    """Return the policy name if it exists, else raise ValueError."""
+    if policy in REMOVED_POLICIES:
+        raise ValueError(
+            f"The checkpoint policy '{policy}' was removed: it was never the "
+            "best choice in the measurements and cannot be compiled. Use "
+            "'auto', which picks the fastest policy that fits into the GPU's "
+            "memory. The branch global-model still has the old policies."
+        )
+    if policy not in CKPT_POLICIES:
+        raise ValueError(
+            f"Unknown checkpoint policy '{policy}', choose from "
+            f"{', '.join(CKPT_POLICIES)}"
+        )
+    return policy
+
+
+def policy_flags(policy):
     """
-    Translate a policy name into two switches.
-
-    policy: one of CKPT_POLICIES
-    force_unroll: value of the older --grad_checkpointing flag (only used by
-        the "auto" policy)
-    ar_steps_train: number of unrolled steps in the current training phase
+    Translate the name of a concrete policy (not "auto") into two switches.
 
     Returns:
-    (unroll, internal): step-level switch (bool) and per-layer switch (False,
-    True for full layer checkpointing, or SELECTIVE)
+    (unroll, internal): step-level switch and per-layer switch
     """
-    if policy == "auto":
-        return bool(force_unroll) or ar_steps_train > 1, False
-    if policy not in _FIXED_POLICIES:
-        raise ValueError(
-            f"Unknown checkpoint policy '{policy}', choose from {CKPT_POLICIES}"
-        )
+    if check_policy(policy) == "auto":
+        raise ValueError("'auto' has no switches before a policy is chosen")
     return _FIXED_POLICIES[policy]
 
 
-# --compile_layers does not work with every checkpoint policy.
-#   works:   off, unroll, internal, latent, unroll+internal, latent+internal
-#            (torch 2.6, A100, 2026-12-24). Two problems of the checkpointed
-#            ones on one GPU are solved in compile_layers.py: a
-#            CheckpointError under DistributedDataParallel, and memory that
-#            grew with every update for the two nested policies. torch 2.8 was
-#            not tested with these changes.
-#   refused: every selective policy. The compiler backend failed with torch
-#            2.8; with torch 2.6 training runs, but no sign of compiled
-#            kernels was seen. Neither is analysed.
-COMPILE_NESTED_OVERRIDE = "NJORD_ALLOW_COMPILE_NESTED"
-
-
-def compile_conflict(policy, force_unroll=False, ar_steps_train=1):
+def policy_before_choice(ar_steps_train, latent_split, force_unroll=False):
     """
-    Message (reason and fix) if --compile_layers is known not to work with
-    this policy, else None. Setting NJORD_ALLOW_COMPILE_NESTED=1 switches the
-    check off (used by benchmarks/compile_ckpt_check.sbatch to test it).
+    What "auto" applies until (or unless) auto_checkpoint chooses a policy.
+
+    With a latent split: the policy with the smallest memory, so that nothing
+    that fits at all runs out of memory before the choice. Other models, for
+    which no choice is made: step-level checkpointing if more than one step
+    is unrolled, since stored activations then scale with the step count.
     """
-    _, internal = policy_flags(policy, force_unroll, ar_steps_train)
-    if os.environ.get(COMPILE_NESTED_OVERRIDE):
-        return None
-    if internal != SELECTIVE:
-        return None
-    why = (
-        "selective checkpointing (SAC) and compiled layers: the compiler "
-        "backend fails (measured with torch 2.8)"
-    )
-    return (
-        f"--compile_layers does not work with --ckpt_policy {policy}: {why}. "
-        "Fix: drop --compile_layers for this policy, or use one without "
-        "'selective', which work with it. To test it anyway set "
-        f"{COMPILE_NESTED_OVERRIDE}=1."
-    )
+    if latent_split:
+        return "latent+internal"
+    return "unroll" if force_unroll or ar_steps_train > 1 else "off"
 
 
 def uses_latent_split(policy):
@@ -211,14 +168,32 @@ def count_unroll_block():
     _COUNTS["unroll_blocks"] += 1
 
 
+# Set by auto_checkpoint while it counts the memory of a policy: an object
+# whose ``run_block(func, *args)`` replaces the checkpoint. None otherwise.
+memory_counter = None
+
+
+def _run_block(func, *args):
+    """func(*args) as a checkpointed block (non-reentrant, as PyTorch
+    recommends): its internal values are recomputed from args in backward."""
+    if memory_counter is not None:
+        return memory_counter.run_block(func, *args)
+    return torch.utils.checkpoint.checkpoint(func, *args, use_reentrant=False)
+
+
 def run_step_block(func, *args):
     """
-    Call func(*args) as one step-level checkpointed block (non-reentrant, as
-    in ARModel.unroll_ckpt_func) and count it. The latent cut calls this twice
-    per forecast step.
+    Call func(*args) as one step-level checkpointed block and count it. The
+    latent cut calls this twice per forecast step.
     """
     count_unroll_block()
-    return torch.utils.checkpoint.checkpoint(func, *args, use_reentrant=False)
+    return _run_block(func, *args)
+
+
+def run_checkpointed(func, *args):
+    """Call func(*args), one GNN layer, as a checkpointed block."""
+    _COUNTS["layer_blocks"] += 1
+    return _run_block(func, *args)
 
 
 def internal_active(module):
@@ -230,48 +205,9 @@ def internal_active(module):
     return module.ckpt_inner and module.training and torch.is_grad_enabled()
 
 
-# Operations whose results are kept (not recomputed) by selective
-# checkpointing: the matrix multiplications behind every torch.nn.Linear. They
-# dominate the compute of a GNN layer, while everything else (index gathers,
-# concatenation, SiLU, LayerNorm, scatter-sum) is cheap to redo.
-_aten = torch.ops.aten
-SAVED_OPS = (_aten.mm.default, _aten.addmm.default, _aten.bmm.default)
-
-
-def selective_policy(ctx, op, *args, **kwargs):
-    """
-    Decide per operation whether SAC keeps its result or recomputes it
-    (this is the ``policy_fn`` of PyTorch's SAC API).
-    """
-    if op in SAVED_OPS:
-        return CheckpointPolicy.MUST_SAVE
-    return CheckpointPolicy.PREFER_RECOMPUTE
-
-
-def run_checkpointed(func, *args, selective=False):
-    """
-    Call func(*args) as a checkpointed block: its internal values are not kept
-    for backward but recomputed from args when needed. The non-reentrant
-    variant is used, as recommended by PyTorch and as in ARModel.
-
-    selective: if True, use selective checkpointing: results of the
-        operations in SAVED_OPS are kept, all others recomputed.
-    """
-    _COUNTS["layer_blocks"] += 1
-    extra = {}
-    if selective:
-        extra["context_fn"] = partial(
-            create_selective_checkpoint_contexts, selective_policy
-        )
-    return torch.utils.checkpoint.checkpoint(
-        func, *args, use_reentrant=False, **extra
-    )
-
-
 def set_internal_checkpointing(root, enabled):
     """
-    Switch per-layer checkpointing (off, on, or SELECTIVE) for every GNN layer
-    below `root`.
+    Switch per-layer checkpointing on or off for every GNN layer below `root`.
 
     Only the layer classes define the attribute ``ckpt_inner``, so this finds
     exactly those. Returns the number of layers that were switched.
@@ -279,9 +215,6 @@ def set_internal_checkpointing(root, enabled):
     count = 0
     for module in root.modules():
         if hasattr(module, "ckpt_inner"):
-            # False / True / SELECTIVE (see run_checkpointed)
-            module.ckpt_inner = (
-                SELECTIVE if enabled == SELECTIVE else bool(enabled)
-            )
+            module.ckpt_inner = bool(enabled)
             count += 1
     return count

@@ -16,6 +16,7 @@ from ..config import NeuralLAMConfig
 from ..datastore import BaseDatastore
 from ..loop_progress import repair_epoch_progress
 from ..loss_weighting import get_state_feature_weighting
+from ..run_defaults import REMOVED_ZERO2
 from ..weather_dataset import WeatherDataset
 
 
@@ -373,19 +374,19 @@ class ARModel(pl.LightningModule):
         # For storing spatial loss maps during evaluation
         self.spatial_loss_maps = []
 
-        # Whether to perform gradient checkpointing at each unroll step.
-        # With the default policy "auto" this is on whenever more than one
-        # step is unrolled, since the stored activations then scale with the
-        # number of steps. Kept as a mutable flag so that the multi-phase
-        # schedules in train_model.py can toggle it (via update_checkpointing)
-        # when they change ar_steps_train between phases.
-        # Other policies (--ckpt_policy) are described in checkpointing.py.
-        self.ckpt_policy = getattr(args, "ckpt_policy", "auto")
+        # Gradient checkpointing (--ckpt_policy), see checkpointing.py. With
+        # "auto", auto_checkpoint.select_policy replaces ckpt_policy (and
+        # ckpt_unroll_steps) by its choice; ckpt_policy_requested keeps what
+        # was asked for.
+        self.ckpt_policy = checkpointing.check_policy(
+            getattr(args, "ckpt_policy", "auto")
+        )
+        self.ckpt_policy_requested = self.ckpt_policy
         # How many forecast steps get step-level checkpointing when it is
-        # on: the first K steps (-1 = all), see checkpointing.py
+        # on: the first K steps (-1 = all)
         self.ckpt_unroll_steps = getattr(args, "ckpt_unroll_steps", -1)
         self.grad_checkpointing, _ = checkpointing.policy_flags(
-            self.ckpt_policy, args.grad_checkpointing, args.ar_steps_train
+            self._policy_in_use(args.ar_steps_train)
         )
         # Per-layer (internal) checkpointing is applied later, in
         # update_checkpointing, since subclasses create the GNN layers after
@@ -395,6 +396,16 @@ class ARModel(pl.LightningModule):
         # default, as in train_model's --halo_cache. Mutable.
         self.halo_cache = getattr(args, "halo_cache", True)
 
+    def _policy_in_use(self, ar_steps_train):
+        """The concrete policy; for "auto" the one until a choice is made"""
+        if self.ckpt_policy != "auto":
+            return self.ckpt_policy
+        return checkpointing.policy_before_choice(
+            ar_steps_train,
+            self.supports_latent_split,
+            self.args.grad_checkpointing,
+        )
+
     def update_checkpointing(self, ar_steps_train):
         """Apply the checkpoint policy for a training phase.
 
@@ -403,24 +414,21 @@ class ARModel(pl.LightningModule):
         the model is built and again whenever ar_steps_train changes or a
         runner changes ``ckpt_policy`` (the graph-parallel runtime keeps the
         layer objects when it wraps them, so the switches stay with them).
+
+        While ``ckpt_policy`` is "auto", ``policy_before_choice`` applies.
         """
-        unroll, internal = checkpointing.policy_flags(
-            self.ckpt_policy,
-            self.args.grad_checkpointing,
-            ar_steps_train,
-        )
-        if (
-            checkpointing.uses_latent_split(self.ckpt_policy)
-            and not self.supports_latent_split
-        ):
+        policy = self._policy_in_use(ar_steps_train)
+        unroll, internal = checkpointing.policy_flags(policy)
+        latent = checkpointing.uses_latent_split(policy)
+        if latent and not self.supports_latent_split:
             raise ValueError(
-                f"--ckpt_policy {self.ckpt_policy} cuts each step at the "
+                f"--ckpt_policy {policy} cuts each step at the "
                 f"latent variable, which {type(self).__name__} does not "
-                "have; use unroll, internal or selective instead"
+                "have; use unroll or internal instead"
             )
         self.grad_checkpointing = unroll
         # Whether checkpointed steps are cut in two at the latent (GraphEFM)
-        self.ckpt_latent = checkpointing.uses_latent_split(self.ckpt_policy)
+        self.ckpt_latent = latent
         checkpointing.set_internal_checkpointing(self, internal)
 
     # Models with an encoder/decoder split at a latent variable set this and
@@ -805,7 +813,13 @@ class ARModel(pl.LightningModule):
     def configure_optimizers(self):
         opt_name = getattr(self.args, "optimizer", "adamw")
         sharding = getattr(self.args, "optimizer_sharding", "none")
-        if sharding not in ("none", "zero1", "zero2"):
+        if sharding == "auto":
+            # Resolved by train_model; a training loop that sums the
+            # gradients itself must not get an optimizer that sums them again
+            sharding = "none"
+        if sharding == "zero2":
+            raise ValueError(REMOVED_ZERO2)
+        if sharding not in ("none", "zero1"):
             raise ValueError(f"Unknown --optimizer_sharding {sharding}")
         if sharding != "none" and opt_name != "adamw":
             # Muon and SOAP act on whole matrices; the flat slices of
@@ -826,8 +840,6 @@ class ARModel(pl.LightningModule):
                 betas=(0.9, 0.95),
                 weight_decay=0.1,
                 max_grad_norm=getattr(self.args, "grad_clip", None),
-                # zero2: reduce-scatter each bucket during backward.
-                reduce_in_backward=sharding == "zero2",
             )
         elif opt_name == "adamw":
             opt = torch.optim.AdamW(

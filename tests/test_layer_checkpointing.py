@@ -1,10 +1,9 @@
 """Per-layer gradient checkpointing of the graph layers.
 
 The layer outputs and all gradients (inputs and parameters) must be bit for
-bit the same with and without the layer's ``ckpt_inner`` switch (full or
-selective, set by ``--ckpt_policy`` internal / selective and their nested
-forms), and the layer must actually be recomputed during backward. On CPU in
-float64 and float32. Nils's tests/test_checkpoint_policy.py covers the
+bit the same with and without the layer's ``ckpt_inner`` switch (set by
+``--ckpt_policy`` internal and its nested forms), and the layer must actually
+be recomputed during backward. On CPU in float64 and float32. Nils's tests/test_checkpoint_policy.py covers the
 policies on whole models.
 """
 
@@ -132,13 +131,12 @@ def _run(layer, dtype, checkpoint):
     return outputs, gradients, forward_calls, calls.count
 
 
-@pytest.mark.parametrize("mode", [True, checkpointing.SELECTIVE])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 @pytest.mark.parametrize("name", list(_layers()))
-def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype, mode):
+def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype):
     layer = _layers()[name].to(dtype).train()
     plain = _run(layer, dtype, checkpoint=False)
-    checkpointed = _run(layer, dtype, checkpoint=mode)
+    checkpointed = _run(layer, dtype, checkpoint=True)
     for expected, actual in zip(plain[0], checkpointed[0]):
         assert torch.equal(expected, actual), f"{name}: output differs"
     assert len(plain[1]) == len(checkpointed[1])
@@ -148,7 +146,7 @@ def test_layer_checkpointing_changes_nothing_but_recomputes(name, dtype, mode):
             expected, actual
         ), f"{name}: gradient {index} differs"
     # Without checkpointing the edge MLP runs once; with it, again in
-    # backward (selective: its matrix products come from the cache)
+    # backward
     assert plain[2] == plain[3] == checkpointed[2] > 0
     assert checkpointed[3] == 2 * checkpointed[2], name
 
@@ -224,7 +222,7 @@ def test_command_line_option():
 
 @pytest.mark.parametrize(
     "old, policy",
-    [("step", "auto"), ("layer", "internal"), ("both", "unroll+internal")],
+    [("step", "unroll"), ("layer", "internal"), ("both", "unroll+internal")],
 )
 def test_older_spelling_maps_onto_the_policy(old, policy):
     """--checkpoint_granularity (hidden) still runs recorded commands."""
@@ -235,12 +233,28 @@ def test_older_spelling_maps_onto_the_policy(old, policy):
     assert "--checkpoint_granularity" not in parser.format_help()
     arguments = parser.parse_args(["--checkpoint_granularity", old])
     assert resolve_legacy_options(arguments).ckpt_policy == policy
-    if policy != "auto":
-        clash = parser.parse_args(
-            ["--checkpoint_granularity", old, "--ckpt_policy", "selective"]
+    clash = parser.parse_args(
+        ["--checkpoint_granularity", old, "--ckpt_policy", "latent"]
+    )
+    with pytest.raises(ValueError):
+        resolve_legacy_options(clash)
+
+
+def test_grad_checkpointing_is_the_policy_unroll():
+    # First-party
+    from neural_lam.train_model import build_parser, resolve_legacy_options
+
+    def policy(*options):
+        arguments = build_parser().parse_args(
+            ["--grad_checkpointing", *options]
         )
-        with pytest.raises(ValueError):
-            resolve_legacy_options(clash)
+        return resolve_legacy_options(arguments).ckpt_policy
+
+    assert policy() == "unroll"
+    assert policy("--ckpt_policy", "latent+internal") == "latent+internal"
+    for contradiction in ("off", "internal"):
+        with pytest.raises(ValueError, match="contradicts"):
+            policy("--ckpt_policy", contradiction)
 
 
 def test_older_determinism_spelling():
@@ -248,7 +262,9 @@ def test_older_determinism_spelling():
     from neural_lam.train_model import build_parser, resolve_legacy_options
 
     parser = build_parser()
-    assert parser.parse_args([]).deterministic == "on"
+    assert parser.parse_args([]).deterministic == "off"
     assert "--non_deterministic" not in parser.format_help()
-    arguments = parser.parse_args(["--non_deterministic"])
+    arguments = parser.parse_args(
+        ["--non_deterministic", "--deterministic", "on"]
+    )
     assert resolve_legacy_options(arguments).deterministic == "off"

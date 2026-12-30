@@ -46,9 +46,7 @@ def _fresh_dynamo():
 
 @pytest.mark.parametrize("case_index", CASES)
 def test_layer_has_no_graph_breaks(case_index):
-    """The whole layer body is one graph (the num_rec fix, d1a7b05).
-    Kept before the compile tests: dynamo's explain reports nothing once a
-    selective-checkpoint run has gone through it in the same process."""
+    """The whole layer body is one graph (the num_rec fix, d1a7b05)"""
     _, layer, inputs = _make_cases()[case_index]
     inputs = [x.detach().clone() for x in inputs]
     report = torch._dynamo.explain(layer._forward_impl)(*inputs)
@@ -56,7 +54,7 @@ def test_layer_has_no_graph_breaks(case_index):
 
 
 @pytest.mark.parametrize("case_index", CASES)
-@pytest.mark.parametrize("ckpt", [False, True, checkpointing.SELECTIVE])
+@pytest.mark.parametrize("ckpt", [False, True])
 def test_compiled_layer_matches_eager(case_index, ckpt):
     """Outputs and gradients are unchanged, also under each layer policy"""
     _, layer, inputs = _make_cases()[case_index]

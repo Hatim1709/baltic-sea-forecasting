@@ -118,18 +118,13 @@ class InteractionNet(pyg.nn.MessagePassing):
         identical, only memory and compute change. PropagationNet inherits
         this method and only replaces _forward_impl.
 
-        In the graph-parallel modes the halo exchange happens before this
+        In graph-parallel runs the halo exchange happens before this
         call, in ``graph_parallel.ReceiverOwnedLayer``, so recomputing a
         checkpointed layer issues no collective.
         """
         if checkpointing.internal_active(self):
             return checkpointing.run_checkpointed(
-                self._run_layer,
-                send_rep,
-                rec_rep,
-                edge_rep,
-                emb,
-                selective=self.ckpt_inner == checkpointing.SELECTIVE,
+                self._run_layer, send_rep, rec_rep, edge_rep, emb
             )
         return self._run_layer(send_rep, rec_rep, edge_rep, emb)
 
@@ -327,12 +322,7 @@ class FlexibleNet(pyg.nn.MessagePassing):
         """
         if checkpointing.internal_active(self):
             return checkpointing.run_checkpointed(
-                self._run_layer,
-                send_rep,
-                rec_rep,
-                edge_rep,
-                emb,
-                selective=self.ckpt_inner == checkpointing.SELECTIVE,
+                self._run_layer, send_rep, rec_rep, edge_rep, emb
             )
         return self._run_layer(send_rep, rec_rep, edge_rep, emb)
 
