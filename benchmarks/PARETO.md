@@ -1,5 +1,13 @@
 # Memory/time Pareto study
 
+> **What changed with the final version (30 December 2026).** The three
+> `selective` policies were removed from `train_model`: none of them was on the
+> memory/time frontier of the final study. The default is `--ckpt_policy auto`, which
+> picks the fastest policy that fits into the GPU's memory
+> (`docs/graph_parallel.md`, "Checkpoint policy `auto`"). Compiled layers are on
+> and deterministic mode is off by default. The text below describes the studies
+> as they were run; the branch `global-model` has the code to repeat them.
+
 **Status 2026-12-16: the study has been run** (Piora, 15 to 16 December;
 results, plot and problems in `results/piora_2026-12-15_pareto/`). The summary
 per policy is in `POLICIES.md`. The instructions below are kept to reproduce or

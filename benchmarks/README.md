@@ -3,6 +3,14 @@
 Gradient checkpointing for Njord (GraphEFM): which policy gives the best
 memory/time trade-off, and is more effort than plain `unroll` worth it?
 
+> **What changed with the final version (30 December 2026).** The three
+> `selective` policies were removed from `train_model`: none of them was on the
+> memory/time frontier of the final study. The default is `--ckpt_policy auto`, which
+> picks the fastest policy that fits into the GPU's memory
+> (`docs/graph_parallel.md`, "Checkpoint policy `auto`"). Compiled layers are on
+> and deterministic mode is off by default. The text below describes the studies
+> as they were run; the branch `global-model` has the code to repeat them.
+
 **Read first:** `POLICIES.md` (every policy in one page: idea and main
 results), `LAST_STEP.md` (why the last forecast step needs no checkpoint),
 then `PROFILING.md` (profiling).

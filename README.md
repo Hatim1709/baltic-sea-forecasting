@@ -25,13 +25,14 @@ Mesh construction uses spherical or Euclidean k-means over sea points with Delau
     <em>One-step prediction in Njord-Baltic. The same latent-variable GNN is used on a Baltic cluster mesh, with additional lateral boundary forcing <code>B<sup>t−2:t</sup></code> from a global ocean model and atmospheric forcing <code>F<sup>t−2:t</sup></code>.</em>
 </p>
 
-# Experimental graph-parallel training
+# Training on several GPUs
 
-See [the two-rank GraphEFM guide](docs/graph_parallel.md) for whole-graph
-ownership preparation and a checked `torchrun` training step. This path
-partitions graph-layer computation and differentiable halo exchange; global
-boundary representations and embedders remain replicated. CUDA/NCCL operation
-and capacity gains require measurement on the target GPUs.
+Graph-EFM training splits the graph over all GPUs of a launch: each GPU
+stores and computes the nodes and edges it owns, and an update gives the
+result of the serial model. The defaults are the fastest measured settings,
+and the checkpoint policy is chosen to fit the GPU memory. See
+[Training GraphEFM on several GPUs](docs/graph_parallel.md) for the owner plan
+this needs, for the defaults and for how to switch each of them off.
 
 # Publications
 

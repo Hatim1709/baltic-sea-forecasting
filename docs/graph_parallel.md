@@ -1,38 +1,64 @@
-# Experimental N-rank GraphEFM training
+# Training GraphEFM on several GPUs
 
-This path runs the existing `GraphEFM.training_step` on real configured data
-with a configurable number of cooperating processes. It includes the encoder,
-sampled latent representation, decoder, likelihood, optional learned prior
-and KL term, backward pass and AdamW update. It does not use Lightning DDP or
-divide different examples between processes.
+One batch is trained by several GPUs together: the graph is split over them,
+each GPU computes the rows of the nodes and edges it owns, and the GPUs
+exchange the rows their neighbours need. The result is the update of the
+serial model, up to rounding.
 
-## Scope of the boundary bridge
+```bash
+python -m neural_lam.train_model --model graph_efm \
+  --config_path /data/sample_data/global_ocean_1.yaml \
+  --graph global_hierarchical_graph
+```
 
-Each interaction layer computes receiver-owned node/edge rows and exchanges
-the remote sender features it needs. Its outputs are differentiably assembled
-in global order before the next existing model operation. The same parameters
-are shared by all ranks. One explicit SUM reduction combines their parameter
-gradients after backpropagation.
+is the whole command. Started on several GPUs it splits the graph over all of
+them; it needs an owner plan for that number of GPUs (next but one section).
 
-**Full node/edge representations at layer boundaries and the original
-embedders remain replicated.** This is an integration bridge, not persistent
-sharding of every model tensor. Memory reductions and useful maximum widths
-must be measured; a successful run alone is not a speedup or capacity claim.
+## Defaults and how to switch them off
 
-The initial runner accepts one training forecast step, float32, AdamW,
-and checkpointing disabled; the CRPS term of the objective needs the
-owner-valid or sharded mode. It supports the common global
-configuration where the input and output grid have the same node namespace.
-Separate atmospheric/boundary input grids, checkpoint restoration,
-plotting and other precision/optimizer modes are rejected or outside this
-entry point. Validation is available in the owner-valid and sharded modes
-(`--gp-val-batches`). Existing `neural_lam.train_model` behavior is unchanged.
+There is one tuned default for every choice. The number of GPUs and the
+memory decide the rest (`neural_lam/run_defaults.py`,
+`neural_lam/auto_checkpoint.py`).
 
-## Prepare owners for the same graph used by the model
+| Choice | Default for GraphEFM training | Switch |
+| --- | --- | --- |
+| Several GPUs | the graph is split over all GPUs of the launch: **one** batch per update | `--graph_parallel_gpus 0`: data-parallel, one batch per GPU; `x`: instances of `x` GPUs |
+| AdamW state | split over the GPUs (ZeRO-1) if the graph is split | `--optimizer_sharding none` |
+| Graph layers | compiled (`torch.compile`), on a GPU | `--no-compile_layers` |
+| Halo rows of a recomputed block | kept from the forward pass | `--no-halo_cache` |
+| Checkpoint policy | `auto`: the fastest that fits | `--ckpt_policy off`, or any other policy |
+| Deterministic mode | off | `--deterministic on` |
+| Garbage collector | frozen after the first update | `--garbage_collection default` |
+| Example plots | none if the graph is split, else 1 | `--n_example_pred` |
 
-For a first integration smoke run, prepare a deterministic geometric baseline
-using the existing PyTorch environment. Generated owners and results belong
-outside the source checkout. From the repository:
+Evaluation and the other models are not affected: they run data-parallel and
+without compiled layers, as before.
+
+**With several GPUs an update now trains on one batch, not on one per GPU.**
+A run that used N GPUs data-parallel keeps its meaning with
+`--graph_parallel_gpus 0`. The command prints a line saying so.
+
+Compiling needs a C and a C++ compiler. The command checks `CC` and `CXX`
+before it loads any data. On Piora the gcc module sets `CC` to a file that
+does not exist: use `CC=/usr/bin/gcc CXX=/usr/bin/g++`.
+
+Removed, with a message that names the replacement: the runtime modes
+`assembled` and `owner_valid`, `--optimizer_sharding zero2`, and the policies
+`selective`, `unroll+selective` and `latent+selective`. The branch
+`global-model` still has them, for repeating older measurements.
+
+## The owner plan
+
+A plan (`owners.pt`) says which GPU owns each grid and mesh node. It belongs
+to one graph and one number of parts; both are checked when it is loaded.
+Without `--graph_parallel_plan` the training command looks for it next to the
+graph, at `<graph>/plans/<parts>-gpus/owners.pt`. If there is none it stops
+at once and says so.
+
+Plans for real runs come from the partition planner of the project
+repository (METIS on the whole graph with a balance limit of 2 %). The script
+in this repository, `neural_lam/partition_owners.py`, makes simple two-way
+plans for a first try, for example a geometric one:
 
 ```bash
 python neural_lam/partition_owners.py \
@@ -66,7 +92,7 @@ python neural_lam/partition_owners.py \
 
 A seed alone does not guarantee identical partitions across METIS builds or
 architectures; record the build and preserve owner vectors when comparing
-machines. **The training runner does not import or require PyMetis.**
+machines. **Training does not import or require PyMetis.**
 
 Copy `owners.pt` to the run directory on the training machine, preserving the
 same downloaded graph files. This avoids rebuilding METIS partitions in the
@@ -74,243 +100,83 @@ training environment. The full model dependencies are needed for training,
 whereas the standalone preparation script only needs PyTorch and, when
 computing a new METIS fine-mesh partition, PyMetis.
 
-## First run on two GPUs
+## How it works
 
-Use the same configuration and graph that were used for owner preparation:
+`install_graph_parallel(model, owners)` replaces every graph layer by a
+receiver-owned one. A rank stores only the rows it owns, in increasing global
+order; an edge belongs to the owner of its receiver. No collective runs
+inside forward or backward. This rests on three properties of the GraphEFM
+objective:
 
-```bash
-torchrun --standalone --nproc-per-node=2 \
-  -m neural_lam.train_graph_parallel \
-  --config_path /data/sample_data/global_ocean_1.yaml \
-  --graph global_hierarchical_graph \
-  --partition-dir /runs/full-graph \
-  --gp-output-dir /runs/two-gpu-first-step \
-  --gp-device cuda
-```
-
-The defaults are a batch of one, one optimizer step and widths 16/8/8/4 for
-the main/grid/fine-mesh/edge representations. Every rank checks that its
-arguments, configuration, ownership arrays, initial parameters and actual
-batch values agree. There is no DistributedSampler. Model RNG states are
-synchronized, so full-shaped latent sampling is shared between graph ranks.
-The receiver-owned wrappers must not consume random numbers. Standard MLP
-MC-dropout must remain disabled for this mode.
-
-## Choose another process/GPU count
-
-Set `torchrun --nproc-per-node=K` and supply an owner artifact with exactly
-`partition_count=K`. One process uses one visible CUDA device. Owner schema 2
-remains the historical two-partition format; schema 3 accepts a positive
-partition count, including one. The loader checks the graph fingerprint,
-namespaces, integer labels and agreement with the actual process group.
-The legacy preparation CLI above still generates two-way plans. Use the
-separate N-way producer to generate plans for other counts; changing the
-launch count does not repartition an existing artifact.
-
-Each relation now has sorted send/receive sender IDs and local indices per
-peer, matching schedule contract v1. The runtime derives these schedules
-from the checked graph and owner arrays, without importing a partitioner.
-It posts all nonempty peer operations in one batch. Backward returns each
-peer's halo derivatives and adds contributions when a sender is used by
-multiple peers. Empty local relations and ranks with no peers participate
-in the global collectives. A collective during layer installation initializes
-the communicator before the first sparse NCCL point-to-point batch.
-
-The global tensor interface and replicated embeddings remain unchanged.
-Supporting N processes does not establish strong scaling, a larger feasible
-model, mixed precision, checkpointing or sparse-attention integration.
-
-The focused gate runs actual InteractionNet, PropagationNet and FlexibleNet
-operators with sum/mean aggregation, duplicate edges, unequal ownership,
-one-way traffic and empty local work. It also executes the original
-hierarchical GraphEFM equations, including the encoder, learned prior,
-decoder, two forecast steps and two AdamW updates, in a no-I/O fixture.
-Outputs, losses, input and parameter derivatives, updated parameters and
-optimizer state are compared to the serial reference in float64 with
-`rtol=2e-8, atol=2e-9`. The fixture's two-step test does not extend the
-production runner's one-step restriction.
-
-```bash
-# Real CPU/Gloo; one, two, three and four separate processes.
-python -m pytest --noconftest tests/test_graph_parallel_nway.py -q
-
-# Same gates on an allocation with four visible CUDA devices.
-NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3,4 \
-  python -m pytest --noconftest tests/test_graph_parallel_nway.py -q
-```
-
-In a socket-restricted environment, explicitly set
-`NJORD_TEST_BACKEND=filetest` for the CPU gate. That substitutes a test-only
-FileStore transport; a pass is numerical/process-level evidence, not a
-Gloo/NCCL or GPU performance result. GPU runs remain a separate gate.
-
-Before the first distributed step, each rank executes a disposable serial
-reference from identical weights, batch and RNG state. It then restores the
-RNG and runs the partitioned step. The check compares loss, predicted means
-and standard deviations, every parameter gradient and one AdamW parameter
-update. The serial reference is released before recording the distributed
-step's GPU peaks. This check temporarily requires enough memory for a serial
-reference as well as the original model; start with the small defaults.
-
-Loss, predictions and updated parameters use pointwise `assert_close` with
-`rtol=1e-4`, `atol=1e-5`. Partitioning changes the summation order of shared
-parameter gradients, and cancellation can affect individual small entries.
-Each gradient tensor instead has to satisfy **both** bounds, with `n` entries:
-
-```text
-L2(g - reference) <= atol * sqrt(n) + rtol * L2(reference)
-max(abs(g - reference)) <= atol + rtol * max(abs(reference))
-```
-
-Gradient shapes, dtypes, finite values and unused (`None`) status must also
-agree. The report retains per-tensor absolute errors, relative L2 errors,
-scaled bounds and pointwise mismatch counts. CUDA correctness runs disable
-TF32. These checks do not imply bitwise identity of float32 reductions.
-
-The distributed loss is divided by the process-group size before backward. Differentiable
-boundary assembly accumulates replica derivative contributions, while
-`sum_parameter_gradients` combines all local contributions exactly once.
-Do not wrap this runner in DDP or add another gradient averaging mechanism.
-
-CPU/Gloo can exercise the same entry point when the real data dependencies
-and configured dataset are available:
-
-```bash
-torchrun --standalone --nproc-per-node=2 \
-  -m neural_lam.train_graph_parallel \
-  --config_path /data/sample_data/global_ocean_1.yaml \
-  --graph global_hierarchical_graph \
-  --partition-dir /runs/full-graph \
-  --gp-output-dir /runs/two-cpu-first-step \
-  --gp-device cpu
-```
-
-## Owner-valid and sharded modes: no assembly collectives
-
-`install_graph_parallel(model, owners, mode=...)` selects one of three modes.
-`"assembled"` (default) is the bridge described above: it all-reduces every
-layer output, and its gradient, onto every rank. `"owner_valid"` and
-`"sharded"` issue no collective inside the training step. They rest on three
-properties of the GraphEFM objective:
-
-1. A wrapped layer reads only the sender, receiver and edge rows its rank
-   owns. Remote sender rows arrive through the halo exchange from their
-   owner. Rows a rank does not own are never read.
-2. Every operation between two wrapped layers (embedders, projections,
-   residual additions, the latent parameter map, sampling, clamping) maps row
-   `i` of its input to row `i` of its output.
+1. A layer reads only the sender, receiver and edge rows its rank owns.
+   Remote sender rows arrive from their owner in the halo exchange, and
+   backward returns their derivatives the same way.
+2. Every operation between two layers (embedders, projections, residual
+   additions, the latent parameter map, sampling, clamping) maps row `i` of
+   its input to row `i` of its output.
 3. The objective combines rows in two places only: the likelihood sum over
    grid nodes, weighted by `loss_mask`, and the KL sum over the latent mesh
    level.
 
-In **owner-valid** mode tensors keep their global shape, but on rank `r`
-only owned rows are meaningful. A layer scatters its owned output rows into
-zeros locally. `mask_owned_reductions` multiplies `loss_mask` by grid
-ownership and the KL entries by ownership of the latent mesh level, so rank
-`r` computes
+So rank `r` computes its part of the objective,
 
 ```text
 L_r = sum over owned grid rows of the likelihood terms
       + beta * sum over owned latent rows of the KL terms,     sum_r L_r = L
 ```
 
-Each rank calls `backward()` on its own `L_r`, **not** on `L_r / world_size`.
-Derivatives with respect to remote rows flow back through the halo exchange,
-and `sum_parameter_gradients` adds the per-rank parameter gradients:
-`sum_r dL_r/dtheta = dL/dtheta`. The shared model RNG state is still
-required, so that the full-shaped latent sample agrees on owned rows.
+and calls `backward()` on `L_r`, **not** on `L_r / world_size`. The sum of
+the parameter gradients over the ranks is the gradient of the serial model:
+`sum_r dL_r/dtheta = dL/dtheta`.
 
-In **sharded** mode a rank stores only the rows it owns, in increasing
-global order. `shard_model_state` slices the grid static features, the loss
-mask, the mesh static features and the static edge features once (an edge
-belongs to the owner of its receiver). Layers take and return owned rows
-directly, and `shard_batch(model, batch)` slices each batch. All work between
-layers and all stored activations then shrink with the partition, not only
-the layer work. The objective is the same `L_r` without any mask. One detail
-needs care: the latent sample. The serial model draws noise for all latent
-nodes at once, so GraphEFM draws that full noise tensor from the shared RNG
-state and keeps its own rows (`latent_noise_rows`).
+`shard_model_state` slices the grid static features, the loss mask, the mesh
+static features and the static edge features once; `shard_batch(model,
+batch)` slices each batch. The latent sample needs care: the serial model
+draws noise for all latent nodes at once, so GraphEFM draws that full noise
+tensor from the random state the ranks share and keeps its own rows
+(`latent_noise_rows`). Dropout must therefore stay off.
 
 ```python
-install_graph_parallel(model, owners, mode="sharded")
+install_graph_parallel(model, owners)
 optimizer = model.configure_optimizers()["optimizer"]
 for batch in loader:                      # same batch on every rank
     batch = shard_batch(model, move_to_device(batch))
-    sync_rng()                            # same RNG state on every rank
+    sync_rng()                            # same random state on every rank
     optimizer.zero_grad(set_to_none=True)
     loss = model.training_step(batch)     # L_r
     loss.backward()                       # not loss / world_size
-    sum_parameter_gradients(model)
+    sum_parameter_gradients(model)        # not with ShardedAdamW
     optimizer.step()
     logged = sum_over_ranks(loss)         # L, outside the hot path
 ```
 
-Limits of both modes:
+Limits:
 
 - The ELBO and the CRPS term (`--crps_weight`) are covered; the
   data-parallel CRPS of `--train_distr_crps` is not.
-- Validation runs through `validation_step` (next section). Plots and saved
-  forecasts need fields of the whole grid: gather them explicitly with
-  `gather_owned`.
-- The loss on one rank is a partial sum. Use `sum_over_ranks` for logging.
-- Rows a rank does not own hold finite but meaningless values. Any new
-  operation that mixes rows outside a wrapped layer breaks property 2 and
-  must be gathered or masked first.
-- In owner-valid mode, row-local work between layers is still executed for
-  all rows on every rank; only layer work is divided. Sharded mode divides
-  both.
-- Sharded mode additionally rejects separate boundary and atmosphere node
-  sets (`boundary_forced`, `use_atmosphere_g2m`) and sampled observation
-  noise, and requires the hierarchical graph. Atmosphere forcing that is
-  concatenated to the grid features is supported. Its sliced
-  buffers make `state_dict()` rank-specific; parameters are unaffected.
-- Every rank still loads the full batch and holds all parameters.
+- Plots and saved forecasts need fields of the whole grid: gather them
+  explicitly with `gather_owned`.
+- A new operation that mixes rows outside a graph layer breaks property 2.
+- Separate boundary and atmosphere node sets (`boundary_forced`,
+  `use_atmosphere_g2m`), sampled observation noise and graphs without a mesh
+  hierarchy are rejected. Atmosphere forcing concatenated to the grid
+  features is supported.
+- Every rank loads the full batch and holds all parameters.
 
 `sum_parameter_gradients` reduces all gradients in flattened buckets (one
-flag collective, then one collective per 64 MiB) in both modes;
-`bucket_bytes=0` selects the earlier per-tensor reduction. Afterwards each
-`parameter.grad` is a view into its reduced bucket.
+flag collective, then one collective per 64 MiB). Afterwards each
+`parameter.grad` is a view into its reduced bucket. This transport is bound
+by the link between the GPUs and does not shrink with the partition (one
+float32 copy of all parameters; on Piora's PCIe-only A100 nodes 11 to
+15 GB/s). Starting each bucket's all-reduce during backward gave the same
+sums but slower updates there (commits `ca0d9f0` and `e95655c`, reverted).
 
-The transport of the parameter gradients is bound by the link between
-the GPUs and does not shrink with the partition (one float32 copy of all
-parameters; on Piora's PCIe-only A100 nodes 11 to 15 GB/s). Starting each
-bucket's all-reduce during backward, as soon as its gradients were final,
-gave the same sums but slower updates on those nodes (commits `ca0d9f0` and
-`e95655c`, reverted): backward slowed down by more than the transport time
-that was moved into it.
+`CUBLAS_WORKSPACE_CONFIG=:4096:8` adds about 80 microseconds of host time to
+every GPU matrix product (97 instead of 15 microseconds per call on an A100
+with torch 2.6.0+cu124). PyTorch needs it only in deterministic mode; do not
+set it otherwise.
 
-Two settings outside the runtime change the time of an update without
-changing its gradients:
-
-- `CUBLAS_WORKSPACE_CONFIG=:4096:8` adds about 80 microseconds of host time
-  to every GPU matrix product (97 instead of 15 microseconds per call on an
-  A100 with torch 2.6.0+cu124, independent of the matrix size). PyTorch
-  needs the variable only under `torch.use_deterministic_algorithms(True)`.
-  The runner no longer sets it.
-- Gradient checkpointing of the autoregressive steps computes each step's
-  forward a second time inside backward. A sharded rank stores a fraction of
-  the activations, so checkpointing can be switched off where the full model
-  on one GPU needs it.
-
-The runner selects the mode with `--gp-mode assembled|owner_valid|sharded`
-(default `assembled`); its first-step check then compares the summed loss,
-gathered predictions and reduced gradients with the serial reference.
-
-The gate `tests/test_graph_parallel_owner_valid.py` compares both modes with
-the serial layers and the serial GraphEFM objective in float64
-(`rtol=2e-8, atol=2e-9`) for one to four ranks. In owner-valid mode, layer
-inputs carry NaN in every row the rank does not own, so a read of a
-non-owned row fails. It checks gathered outputs, the summed partial loss, input and parameter
-gradients, AdamW state after repeated updates, the real non-reentrant
-autoregressive checkpoint, and that forward and backward issue zero
-collectives.
-
-```bash
-python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
-NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3   python -m pytest --noconftest tests/test_graph_parallel_owner_valid.py -q
-```
-
-### Validation in both modes
+### Validation
 
 `validation_step(model, batch, batch_idx)` runs the model's own
 `validation_step` on the rows of each rank and returns the logged values of
@@ -318,7 +184,7 @@ the whole grid. Two things differ from training:
 
 1. **The forecast samples the latent from the prior** (`predict_step`), in
    the deterministic forecast and in every ensemble member. GraphEFM draws
-   all latent samples through `sample_latent`, which in sharded mode draws
+   all latent samples through `sample_latent`, which draws
    the noise of all latent nodes from the RNG state shared by the ranks and
    keeps the rows of the rank. All ranks must enter with the same RNG state.
 2. **Every validation quantity is a mean over the grid**,
@@ -346,7 +212,7 @@ the whole grid; the term on one rank is then that rank's part, and
 inside a function that gradient checkpointing recomputes during backward,
 because backward runs outside `training_step`; none does today.
 
-The runner evaluates `--gp-val-batches N` validation batches before
+The check below evaluates `--gp-val-batches N` validation batches before
 training and compares every logged value and metric with the serial
 validation step. The gate `tests/test_graph_parallel_validation.py` does the
 same in float64 for one to four ranks, with a loss mask of unequal weights,
@@ -369,7 +235,7 @@ batch parallelism of ordinary data-parallel training.
 
 ```python
 layout = create_instances(x)  # rank r -> instance r // x
-install_graph_parallel(model, owners, group=layout.group, mode="sharded")
+install_graph_parallel(model, owners, group=layout.group)
 loss = model.training_step(shard_batch(model, batch))  # this instance's batch
 loss.backward()
 reduce_instance_gradients(model, layout)
@@ -386,21 +252,15 @@ data-parallel training.
 `tests/test_graph_parallel_instances.py` checks layouts `G x X` of 1x2, 2x1,
 2x2, 3x2 and 2x3 against one serial model that processes the `G` batches one
 after the other: mean objective, gradients, two AdamW updates, validation
-values and consumed random numbers, in both modes with and without
-checkpointing. Run on CPU/Gloo in float64.
+values and consumed random numbers, with and without checkpointing. Run on CPU/Gloo in float64.
 
 ### Training with `train_model`
 
-```bash
-python -m neural_lam.train_model ... --model graph_efm     --graph_parallel_gpus 2 --graph_parallel_plan plans/n2
-```
-
-`--graph_parallel_gpus x` trains every batch on one instance of `x` GPUs.
-The number of GPUs of the launch is chosen as before; it must be a multiple
-of `x`, and the launch then holds that many instances, each with its own
-batch. `--graph_parallel_plan` names the owner plan with `x` parts
-(`n1` for `x = 1`), `--graph_parallel_mode` the runtime mode (default
-`sharded`). Epochs, schedulers, phases, logging, validation and checkpoint
+`--graph_parallel_gpus x` trains every batch on one instance of `x` GPUs
+(default: all GPUs of the launch). The number of GPUs must be a multiple of
+`x`, and the launch then holds that many instances, each with its own batch.
+`--graph_parallel_plan` names the owner plan with `x` parts, a file or its
+folder. Epochs, schedulers, phases, logging, validation and checkpoint
 callbacks are those of `train_model`.
 
 What changes underneath (`neural_lam/graph_parallel_training.py`):
@@ -417,12 +277,12 @@ What changes underneath (`neural_lam/graph_parallel_training.py`):
   ranks, which `sync_dist=True` forms, is the mean over instances.
   Validation values are reduced within the instance first.
 - Saved checkpoints have the format of the serial model
-  (`keep_serial_state_format`): the install renames layer weights and the
-  sharded mode stores one rank's rows of some buffers, which a checkpoint
+  (`keep_serial_state_format`): the install renames layer weights and
+  stores one rank's rows of some buffers, which a checkpoint
   must not contain. A run can change `x`, or continue with the ordinary
   serial command, at any saved epoch.
 
-Not supported: `--eval`, example plots (`--n_example_pred 0` is required),
+Not supported: `--eval`, example plots,
 `--train_distr_crps`, dropout, `accumulate_grad_batches` other than 1. Every
 rank of an instance loads the whole sample from disk.
 
@@ -437,11 +297,11 @@ last two agree to 1.9e-8). One run with BF16, two forecast steps and the
 CRPS term on 2 x 2 GPUs completed. Not checked: the multi-phase schedulers,
 more than one node, the 0.25 degree data, a full training run.
 
-### AdamW state split over the launch (`--optimizer_sharding zero1`)
+### AdamW state split over the launch (ZeRO-1)
 
 Every rank of a launch holds the same weights, gradients and AdamW moments:
 16 bytes per parameter, which more GPUs do not reduce. `--optimizer_sharding
-zero1` (ZeRO stage 1, `neural_lam/sharded_adamw.py`) keeps 1/N of the two
+zero1`, the default if the graph is split (ZeRO stage 1, `neural_lam/sharded_adamw.py`) keeps 1/N of the two
 moments on each of the N GPUs: 8 + 8/N bytes per parameter instead of 16.
 
 `ShardedAdamW` replaces the gradient all-reduce by its two halves. The
@@ -501,24 +361,46 @@ project repository, `experiments/results/2026-12-12-zero1-piora`):
 Not checked: several nodes, several instances on GPUs, BF16 through
 `train_model`, a long run.
 
-### Garbage collections during training (diagnosis)
+### Checkpoint policy `auto`
 
-In the benchmark of the sharded mode every rank ran a full collection of the
-Python garbage collector about every ten updates, about 250 ms each, inside
-the update; the other ranks of the instance wait for it (project findings
-log F-046). Whether the training command does the same is measured with
+Checkpointing recomputes values in backward instead of storing them: less
+memory, more time. So the fastest policy is the one that stores most and
+still fits. At the first update of every fit (every training phase),
+`auto` tries, in this order, `off`; for rollouts of 3 forecast steps or more
+`unroll` without the last step; `internal`; `latent+internal`. It takes the
+first whose predicted peak fits on **every** GPU of the launch, so all ranks
+choose alike, and rank 0 prints one line with the prediction and the choice.
+
+Trying a policy could run out of memory, and one rank out of memory leaves
+the others waiting. Therefore only the smallest policy is run and measured
+once, forward and backward. The others are predicted from it: a forward pass
+counts the tensors autograd would store under each policy and drops them.
+Weights, gradients, optimizer state, random state and logged values stay as
+they were. The prediction is of allocated memory; `auto` leaves 25 % for the
+allocator, or 10 % with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`,
+and adds the AdamW moments that the first update allocates.
+
+`model.ckpt_policy` holds the choice, `model.ckpt_policy_requested` stays
+`auto`. Without a GPU `auto` is `off`. Models without the latent split keep
+the earlier rule: `unroll` if there is more than one forecast step.
+
+### Garbage collections during training
+
+A full collection of Python's garbage collector takes about 250 ms once the
+runtime's tables exist, and every other rank of the instance waits for it.
+The default, `--garbage_collection freeze`, collects once after the first
+update and then exempts everything that exists (`gc.freeze()`), so later
+collections only look at what is new. The collector stays on. `default`
+leaves Python's behaviour. Two diagnoses record it:
 
 ```bash
 python -m neural_lam.train_model ... --garbage_collection log
 ```
 
-which writes `saved_models/<run>/garbage-collection-rank<r>.json`: per
-update its wall time and the collections that began inside it, and a
-summary (full collections, their mean duration, their share of the update
-time). `freeze` records the same after `gc.freeze()` at the start of
-fitting, `off` with the collector switched off while fitting. The three
-modes synchronise the GPU around every update. The default changes
-nothing. `tests/test_collection_log.py` checks the record.
+writes `saved_models/<run>/garbage-collection-rank<r>.json`: per update its
+wall time and the collections that began inside it, and a summary. `off` does
+the same with the collector switched off while fitting. Both synchronise the
+GPU around every update, so use them for the diagnosis only.
 
 First run (Piora job 102823, 1 degree reference workload at width 1024, 60
 updates): on 4 GPUs in sharded mode every rank ran a full collection of
@@ -530,11 +412,10 @@ disturbed for 30 updates and shows nothing either way.
 
 ### Deterministic mode and the duration of an update
 
-`train_model` builds its trainer with `deterministic=True`, as the upstream
-code does. PyTorch then replaces the sums over graph edges (`scatter_add_`)
-and the gradients of row selections (`index_add_`) on the GPU by a sorted
-accumulation. `--deterministic off` uses the default algorithms; `on`
-remains the default.
+The upstream code builds its trainer with `deterministic=True`. PyTorch then
+replaces the sums over graph edges (`scatter_add_`) and the gradients of row
+selections (`index_add_`) on the GPU by a sorted accumulation. The default
+here is `--deterministic off`; `on` restores the upstream behaviour.
 
 Measured with the benchmark runner, not with `train_model` (Piora job
 103524, 1 degree reference workload, hidden width 1024, BF16, A100):
@@ -573,7 +454,7 @@ one GPU, so with TF32 the two differ from the first update:
 | piora1, A100, `high` (jobs 103798, 103799, 103800) | 2.9e-4 |
 | piora1, A100, `highest` (job 103800) | 1.4e-8 |
 
-This is not an error of the graph-parallel modes: three versions of the
+This is not an error of the graph-parallel runtime: three versions of the
 code give the same weights bit for bit on the same node, and float64 runs
 agree to 3e-14 of the update. `--matmul_precision highest` computes the
 products in full float32 on every GPU; with it the A100 runs give the
@@ -662,78 +543,80 @@ What to keep in mind:
 - Every rank draws its own run number, so the records of the ranks lie in
   different folders under `saved_models/`.
 
-## Results and subsequent experiments
+## Checking one update against the serial model
 
-The runner prints per-rank loss, step time and CUDA allocated/reserved peaks
-and writes `graph_parallel_run.json` in the requested output directory. It
-records the implementation revision, working-tree status, source hashes,
-arguments, relation installation counts
-and first-step equivalence status. The values are smoke-run records, not a
-warmed-up repeated benchmark.
-
-After the first small correctness run passes, `--gp-max-steps` controls the
-number of optimizer steps; `--epochs` remains an upper epoch bound. The
-usual width arguments can be changed deliberately. For capacity experiments
-whose serial counterpart does not fit, `--gp-skip-first-step-check` explicitly
-skips that reference and records the omission. Such a run does not supply new
-equivalence evidence. Keep the passed small-run configuration and results.
-
-The distributed-layer tests separately compare node/edge input gradients,
-repeated layers and operator residual/aggregation variants. A real-data CUDA
-run is still required to establish CUDA/NCCL operation and model-level memory
-behavior. Persistent node/edge sharding, mixed precision, multi-step
-checkpointing and performance tuning are further integration stages.
-
-## Local validation and its limits
-
-The focused owner and CLI checks need the project's installed dependencies:
+`neural_lam/train_graph_parallel.py` compares the first update on real data
+with the serial model. It is a check, not a training command: one forecast
+step, FP32, AdamW, no checkpointing, no compiled layers.
 
 ```bash
-python -m pytest --noconftest \
-  tests/test_partition_owners.py tests/test_graph_parallel_cli.py -q
-```
-
-Observed result: 9 owner checks and 20 CLI/comparison checks passed. The
-numerical suite normally uses Gloo. A socket-restricted environment can
-explicitly substitute a **test-only** CPU FileStore transport:
-
-```bash
-NJORD_TEST_BACKEND=filetest python -m pytest --noconftest \
-  tests/test_graph_parallel.py -q
-```
-
-Observed result: four CPU cases passed, two CUDA cases skipped. They cover
-the real interaction operators and an actual GraphEFM training-method fixture,
-including two autoregressive steps with checkpointing disabled.
-
-To exercise the real configuration, datastores, DataLoader and model with
-the same test transport, use the manual harness and a prepared owner plan:
-
-```bash
-NJORD_TEST_BACKEND=filetest python tests/run_graph_parallel_real_data.py \
+torchrun --standalone --nproc-per-node=2 \
+  -m neural_lam.train_graph_parallel \
   --config_path /data/sample_data/global_ocean_1.yaml \
   --graph global_hierarchical_graph \
   --partition-dir /runs/full-graph \
-  --gp-output-dir /runs/real-data-fp32-validation \
-  --gp-device cpu
+  --gp-output-dir /runs/two-gpu-first-step --gp-val-batches 1
 ```
 
-The optional `--diagnostic-float64 --gp-rtol 1e-8 --gp-atol 1e-9` arguments
-cast the model and floating batch tensors for a separate precision diagnostic.
-This is a test harness override; the production entry point still accepts
-only float32. Its report labels the override explicitly.
+`--gp-device cpu` runs it with Gloo. The defaults are widths 16/8/8/4, one
+batch and one update. Every rank checks that its arguments, configuration,
+owners, initial parameters and batch values agree with the other ranks.
 
-Both real-data checks passed with the small default model and geometric
-ownership. In float32, the loss was identical, the largest prediction error
-was `4.77e-7`, and the largest AdamW parameter error was `3.73e-9`.
-The worst per-tensor gradient relative L2 error was `2.47e-5`; three of
-41,620 gradient entries exceeded the pointwise tolerance, while every tensor
-satisfied both documented bounds. The float64 diagnostic at `rtol=1e-8`,
-`atol=1e-9` had a worst gradient relative L2 error of `4.64e-14` and no
-pointwise gradient mismatches. This precision check supports the diagnosis
-that float32 reduction order and cancellation explain those small entries.
+Before the first distributed step, each rank executes a disposable serial
+reference from identical weights, batch and RNG state. It then restores the
+RNG and runs the partitioned step. The check compares loss, predicted means
+and standard deviations, every parameter gradient and one AdamW parameter
+update. The serial reference is released before recording the distributed
+step's GPU peaks. This check temporarily requires enough memory for a serial
+reference as well as the original model; start with the small defaults.
 
-The real-data checks use the public sample's 42,348 grid nodes and mesh levels
-of 7,193 and 1,812 nodes, with all six edge relations. The transport substitution
-does not validate Gloo/NCCL or CUDA, and none of these runs establishes
-hardware scaling or memory savings.
+Loss, predictions and updated parameters use pointwise `assert_close` with
+`rtol=1e-4`, `atol=1e-5`. Partitioning changes the summation order of shared
+parameter gradients, and cancellation can affect individual small entries.
+Each gradient tensor instead has to satisfy **both** bounds, with `n` entries:
+
+```text
+L2(g - reference) <= atol * sqrt(n) + rtol * L2(reference)
+max(abs(g - reference)) <= atol + rtol * max(abs(reference))
+```
+
+Gradient shapes, dtypes, finite values and unused (`None`) status must also
+agree. The report retains per-tensor absolute errors, relative L2 errors,
+scaled bounds and pointwise mismatch counts. CUDA correctness runs disable
+TF32. These checks do not imply bitwise identity of float32 reductions.
+
+The result is written to `graph_parallel_run.json` in the output directory.
+`--gp-skip-first-step-check` skips the serial reference where it does not
+fit; such a run is no evidence of equivalence.
+
+## Tests
+
+All compare with the unmodified serial layers and the serial GraphEFM
+objective in float64 (`rtol=2e-8, atol=2e-9`): outputs, summed loss, input
+and parameter gradients, updated weights and optimizer state.
+
+| File in `tests/` | What it covers |
+| --- | --- |
+| `test_graph_parallel.py`, `test_graph_parallel_nway.py` | every graph layer and GraphEFM; duplicate edges, unequal ownership, one-way traffic, ranks without work; no collective in forward and backward |
+| `test_graph_parallel_sharded.py` | every checkpoint policy, with and without the halo cache; number of halo exchanges |
+| `test_graph_parallel_validation.py` | validation values and the CRPS term |
+| `test_graph_parallel_instances.py` | several instances in one launch |
+| `test_zero1_graph_efm.py`, `test_sharded_adamw.py` | ZeRO-1, clipping, checkpoints with another number of ranks |
+| `test_auto_checkpoint.py` | the count of stored memory, the choice, agreement of the ranks |
+| `test_run_defaults.py` | every default, its switch, and the messages of removed options |
+
+```bash
+# CPU with Gloo, 1 to 4 processes
+python -m pytest --noconftest tests/test_graph_parallel_sharded.py -q
+# On an allocation with four GPUs
+NJORD_NWAY_BACKEND=nccl NJORD_NWAY_COUNTS=1,2,3,4 \
+  python -m pytest --noconftest tests/test_graph_parallel_sharded.py -q
+```
+
+`test_graph_parallel.py` and `test_sharded_adamw.py` take the backend from
+`NJORD_TEST_BACKEND` instead. Where sockets are not
+allowed, `NJORD_TEST_BACKEND=filetest` replaces the transport by a test-only
+one through files. That checks the numbers, not Gloo or NCCL.
+`tests/run_graph_parallel_real_data.py` runs the check of the previous
+section with that transport; `--diagnostic-float64 --gp-rtol 1e-8
+--gp-atol 1e-9` casts model and data to float64.

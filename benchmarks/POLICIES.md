@@ -1,5 +1,13 @@
 # The checkpointing policies: idea and main results
 
+> **What changed with the final version (30 December 2026).** The three
+> `selective` policies were removed from `train_model`: none of them was on the
+> memory/time frontier of the final study. The default is `--ckpt_policy auto`, which
+> picks the fastest policy that fits into the GPU's memory
+> (`docs/graph_parallel.md`, "Checkpoint policy `auto`"). Compiled layers are on
+> and deterministic mode is off by default. The text below describes the studies
+> as they were run; the branch `global-model` has the code to repeat them.
+
 One page per question: *what does each policy do, what does it cost, and
 when is it the right one?* Details and raw numbers are in the Background section below
 (first A100 study), `results/piora_2026-12-15_pareto/` (Pareto study) and

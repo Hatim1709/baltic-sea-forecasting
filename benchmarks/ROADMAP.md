@@ -1,5 +1,13 @@
 # Checkpointing work: status and roadmap
 
+> **What changed with the final version (30 December 2026).** The three
+> `selective` policies were removed from `train_model`: none of them was on the
+> memory/time frontier of the final study. The default is `--ckpt_policy auto`, which
+> picks the fastest policy that fits into the GPU's memory
+> (`docs/graph_parallel.md`, "Checkpoint policy `auto`"). Compiled layers are on
+> and deterministic mode is off by default. The text below describes the studies
+> as they were run; the branch `global-model` has the code to repeat them.
+
 Status as of 2026-12-16 (updated after the Pareto study and the first latent run). "Verified" means run on CPU in tests; GPU results are
 in POLICIES.md (A100) and PROFILING.md (student cluster). Branch `nils`,
 on top of the pinned commit `288164d`.
