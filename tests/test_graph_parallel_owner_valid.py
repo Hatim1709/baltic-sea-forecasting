@@ -68,42 +68,17 @@ def _assert_owner_valid(actual, expected, owner, label, gp):
 
 
 def _check_one_layer(gp, case, device, mode):
-    # First-party
-    from neural_lam.interaction_net import (
-        FlexibleNet,
-        InteractionNet,
-        PropagationNet,
-    )
-
     torch.manual_seed(case.get("seed", 31))
     edge_index = original._edge_tensor(case["pairs"], device)
     sender_owner = torch.tensor(case["send_owner"], dtype=torch.long)
     receiver_owner = torch.tensor(case["recv_owner"], dtype=torch.long)
     edge_owner = receiver_owner[edge_index[1].cpu()]
     send_dim, rec_dim, edge_dim = case.get("dims", (4, 4, 4))
-    if case["kind"] == "flexible":
-        layer = FlexibleNet(
-            edge_index,
-            send_dim,
-            rec_dim,
-            edge_dim,
-            hidden_layers=1,
-            num_rec=len(receiver_owner),
-            propagation=case["propagation"],
-            aggr=case["aggregation"],
-        )
-    else:
-        layer_class = (
-            InteractionNet if case["kind"] == "interaction" else PropagationNet
-        )
-        layer = layer_class(
-            edge_index,
-            send_dim,
-            hidden_layers=1,
-            num_rec=len(receiver_owner),
-            aggr=case["aggregation"],
-            update_edges=case["update_edges"],
-        )
+    layer = original._build_layer(case, edge_index, len(receiver_owner))
+    # An attention layer hands back the edge tensor it was given, on all
+    # rows: in owner-valid mode the rows of other ranks keep their input
+    # value (NaN here) instead of zero, and only owned rows are defined.
+    passes_edges = case["kind"] == "attention" and case["return_edges"]
     layer = layer.to(device=device, dtype=torch.float64)
     reference = copy.deepcopy(layer)
     parallel = gp.ReceiverOwnedLayer(
@@ -146,6 +121,15 @@ def _check_one_layer(gp, case, device, mode):
                     for leaf, owner in zip(leaves, input_owners)
                 )
             )
+            if passes_edges:
+                # The caller restricts reductions to owned rows
+                # (mask_owned_reductions in the model); do so for the probe.
+                nodes, edges = actual
+                keep = gp.owned_row_mask(edge_owner).to(device).unsqueeze(-1)
+                actual = (
+                    nodes,
+                    torch.where(keep, edges, torch.zeros_like(edges)),
+                )
         for index, (left, right) in enumerate(
             zip(
                 original._tuple_output(actual), original._tuple_output(expected)
@@ -292,15 +276,18 @@ class _HaloCounter:
         self.gp._exchange = self._original
 
 
-def _check_graph_efm(gp, device, checkpoint, mode, halo_cache=False):
+def _check_graph_efm(
+    gp, device, checkpoint, mode, halo_cache=False, fixture=None
+):
     """checkpoint: False, or a --ckpt_policy ("unroll", "internal",
     "unroll+internal", "selective", "latent", ...). The serial reference
     always uses "unroll" (whole forecast steps).
     halo_cache: the recomputation of a checkpointed step block replays the
-    halo rows of its forward pass (graph_parallel.record_and_replay_halos)."""
+    halo rows of its forward pass (graph_parallel.record_and_replay_halos).
+    fixture: keyword arguments of the fixture (attention sites)."""
     checkpointing = importlib.import_module("neural_lam.checkpointing")
     torch.manual_seed(812)
-    parallel, owners = original._graph_efm_fixture(device)
+    parallel, owners = original._graph_efm_fixture(device, **(fixture or {}))
     parts = dist.get_world_size()
     if parts != 2:
         owners = {

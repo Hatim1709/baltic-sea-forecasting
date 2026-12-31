@@ -15,6 +15,7 @@ import torch.utils.checkpoint
 
 # First-party
 from neural_lam import checkpointing
+from neural_lam.bipartite_attention import BipartiteEdgeAttention
 
 from neural_lam.interaction_net import (
     FlexibleNet,
@@ -63,12 +64,22 @@ def _layers():
             edges, D, 6, 4, num_rec=N_REC, propagation=False
         ),
         "static-edge-interaction": StaticEdgeInteractionNet(edges, D),
+        # Sparse attention (--attention_sites): same-level form with returned
+        # edges, and the bipartite form with the edge features as score bias
+        "attention-key-value": BipartiteEdgeAttention(
+            edges, D, D, D, 2, num_rec=N_REC, return_edges=True
+        ),
+        "attention-bias-aggregate": BipartiteEdgeAttention(
+            edges, D, 6, 4, 2, residual="aggregate", edge_mode="bias"
+        ),
     }
 
 
 def _inputs(layer, dtype):
     generator = torch.Generator().manual_seed(11)
-    if isinstance(layer, FlexibleNet):
+    if isinstance(layer, FlexibleNet) or (
+        isinstance(layer, BipartiteEdgeAttention) and layer.edge_mode == "bias"
+    ):
         dims = (D, 6, 4)
     else:
         dims = (D, D, D)
@@ -79,9 +90,10 @@ def _inputs(layer, dtype):
         for rows, dim in zip((N_SEND, N_REC, M), dims)
     )
     emb = None
+    edge_mlp = getattr(layer, "edge_mlp", None)
     if (
-        getattr(layer.edge_mlp, "cond_dim", None)
-        or "Cond" in type(layer.edge_mlp).__name__
+        getattr(edge_mlp, "cond_dim", None)
+        or "Cond" in type(edge_mlp).__name__
     ):
         # (B, 1, cond_dim): broadcast over the rows
         emb = torch.randn(
@@ -96,11 +108,13 @@ class _Calls:
     The edge MLP, not the node MLP: non-reentrant checkpointing stops the
     recomputation as soon as the last tensor saved for backward exists
     again, which is inside the node MLP, before its forward hook runs.
+    An attention layer has no edge MLP; its query projection is counted.
     """
 
     def __init__(self, layer):
         self.count = 0
-        self.handles = [layer.edge_mlp.register_forward_hook(self._hook)]
+        counted = getattr(layer, "edge_mlp", None) or layer.q_proj
+        self.handles = [counted.register_forward_hook(self._hook)]
 
     def _hook(self, *_):
         self.count += 1

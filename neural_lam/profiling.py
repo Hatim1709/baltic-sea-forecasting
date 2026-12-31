@@ -31,11 +31,17 @@ import pytorch_lightning as pl
 import torch
 
 # Local
+from .bipartite_attention import BipartiteEdgeAttention
 from .interaction_net import FlexibleNet, InteractionNet, PropagationNet
 
 MIB = 2**20
 # Sub-modules that are always a region, whatever their depth
-LAYER_TYPES = (FlexibleNet, InteractionNet, PropagationNet)
+LAYER_TYPES = (
+    FlexibleNet,
+    InteractionNet,
+    PropagationNet,
+    BipartiteEdgeAttention,
+)
 
 
 def _storage(tensor):
