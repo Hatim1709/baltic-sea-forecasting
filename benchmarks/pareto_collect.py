@@ -36,7 +36,6 @@ Failed (out-of-memory) variants stay in the table as failures.
 import argparse
 import csv
 import json
-import math
 import random
 import statistics
 import sys
@@ -83,10 +82,6 @@ def skewness(values):
     if spread == 0:
         return 0.0
     return sum(((v - mean) / spread) ** 3 for v in values) / n
-
-
-def mean_or_none(values):
-    return statistics.mean(values) if values else None
 
 
 # ------------------------------------------------------------------ reading

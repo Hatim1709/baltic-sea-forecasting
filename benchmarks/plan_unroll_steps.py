@@ -10,7 +10,12 @@ forecast step, and r the extra cost of recomputing one step (about 0.78).
 Checkpointing only the FIRST k steps (--ckpt_unroll_steps k) gives
   peak = S + max(T - k, 1) * a        time = T * t * (1 + r * k / T)
 because the backward pass frees the late, uncheckpointed steps first.
-This is a prediction from the linear model, not yet measured on a GPU.
+Checked on the A100: predicted 40,654 MiB for T=6, k=3, measured 40,714 MiB.
+
+The default constants hold for deterministic mode, not compiled. With
+--deterministic off (not compiled) the same fit gives
+  --static_mib 4102 --step_mib 10949 --recompute 0.36
+For another width, graph or compiled layers, fit them again.
 
 Example:  python benchmarks/plan_unroll_steps.py --steps 6 --budget_mib 40000
 """
@@ -18,7 +23,7 @@ Example:  python benchmarks/plan_unroll_steps.py --steps 6 --budget_mib 40000
 # Standard library
 import argparse
 
-# Defaults fitted to the reference workload (MiB, ratio)
+# Defaults fitted to the reference workload, deterministic mode (MiB, ratio)
 STATIC_MIB = 7768.0
 STEP_MIB = 10962.0
 RECOMPUTE = 0.78

@@ -2,7 +2,7 @@
 Quick check (about a minute, one GPU) before the checkpointing benchmarks.
 
 It answers, in plain words, the questions that would otherwise cost hours:
-  * Is this the right code (branch with the selective policies)?
+  * Is this the right code (a checkout with --ckpt_policy)?
   * Is exactly one GPU visible, and is it the reference GPU (A100 80GB)?
   * Is the sample data where the training expects it?
   * Is the project's reference_workload.py found (needed for comparable runs)?
@@ -39,7 +39,7 @@ def check_python():
 
 
 def check_code():
-    """The selective policies exist only on the nils branch"""
+    """The checkout must have the checkpoint policies"""
     try:
         checkpointing = importlib.import_module("neural_lam.checkpointing")
     except Exception as error:  # wrong PYTHONPATH, missing package, ...
@@ -51,12 +51,12 @@ def check_code():
                 "with PYTHONPATH set to its root, environment activated.",
             )
         ]
-    if not hasattr(checkpointing, "SELECTIVE"):
+    if not hasattr(checkpointing, "CKPT_POLICIES"):
         return [
             (
                 FAIL,
-                "neural_lam.checkpointing has no selective policy: wrong "
-                "checkout/branch (need branch nils).",
+                "neural_lam.checkpointing has no checkpoint policies: wrong "
+                "checkout or branch.",
             )
         ]
     return [(OK, f"checkpoint policies found ({checkpointing.__file__})")]
@@ -118,7 +118,7 @@ def check_no_checkpoints(source):
         (
             FAIL,
             "train_model has no --no_checkpoints: old checkout, every launch "
-            "would write a 1.7 GB checkpoint. git pull on branch nils.",
+            "would write a 1.7 GB checkpoint. Update the checkout.",
         )
     ]
 

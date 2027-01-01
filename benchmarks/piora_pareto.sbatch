@@ -36,7 +36,7 @@
 # and resumes it), and an interrupted launch is set aside, not overwritten.
 #
 # Start from the checkout root (the folder that contains benchmarks/):
-#   cd ~/njord-dphpc/external/njord && git fetch origin && git switch nils && git pull --ff-only
+#   cd ~/njord-dphpc/external/njord && git fetch origin && git switch global-model && git pull --ff-only
 #   DRY_RUN=1 bash benchmarks/piora_pareto.sbatch     # plan only, no GPU
 #   module load slurm/slurm/23.02.7
 #   sbatch benchmarks/piora_pareto.sbatch

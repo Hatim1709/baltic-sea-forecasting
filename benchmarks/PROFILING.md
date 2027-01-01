@@ -4,8 +4,12 @@ Question after the supervisor meeting: is `unroll` (checkpoint every forecast
 step) already the best strategy, or can we get memory that stays flat *and*
 runs faster than `unroll`? Data: `benchmarks/results/student_cluster_2026-11-26/`.
 
-> Status 2026-12-17: per-region planning conclusion still holds; the
-> Pareto study refined it (`LAST_STEP.md`, `POLICIES.md`).
+> **Measured in deterministic mode**, which was hard-coded at the time and makes
+> updates 2.7 to 4 times slower. Use this file for where the memory goes and for
+> the planning argument. Do not quote its times: with deterministic mode off
+> checkpointing costs about 1.4x instead of 1.8x, and compiling saves 20 to 40%
+> instead of 8 to 9% (`POLICIES.md`). Shares of forward and backward were not
+> measured again.
 
 Setup: GraphEFM, hierarchical graph, 1° data, bf16, one RTX 5060 Ti (16 GiB),
 width 512 (the reference width 1024 does not fit). One update of `off` (1
@@ -79,8 +83,8 @@ normalization).
 - One profile at 1 degree, width 512, one GPU type; 0.25 degree may split differently.
 - The GPU kernel profile recorded no GPU events on the student cluster. CPU time
   shows 57% in dtype copies (733 conversions), unconfirmed.
-- Why backward is about 3.5x cheaper than forward is still unexplained
-  (open item in `ROADMAP.md`).
+- Why backward is about 3.5x cheaper than forward is unexplained. Deterministic
+  mode may be part of it (not tested, open item in `ROADMAP.md`).
 
 ## Update 2026-11-27: torch.compile of the GNN layers, and the nested growth
 

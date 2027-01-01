@@ -8,7 +8,8 @@
 #   B  T=6 (the A100 failure was at T=6), no `off` (does not fit 16 GiB)
 #   C  T=2 with --non_deterministic (the setting of the follow-up studies)
 # Result of the first run (2026-12-18): only the nested policies fail, see
-# benchmarks/results/student_cluster_2026-12-18_compile/.
+# benchmarks/results/student_cluster_2026-12-18_compile/. Both failures were
+# fixed on 2026-12-24 (POLICIES.md). This check has not been repeated since.
 # Each session's verdict (PASS/FAIL, REASON, FIX, and which policies work with
 # --compile_layers) is printed as soon as that session ends; the job's exit
 # code is 0 only if everything passed. QUICK=1 runs session A only.

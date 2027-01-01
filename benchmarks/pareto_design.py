@@ -91,7 +91,6 @@ STAGES = {
         "references inside the same session, so ratios are paired)",
     },
 }
-DEFAULT_STAGES = list(STAGES)
 
 # Follow-up studies (2026-12-18/19), each with its own stages and settings. The
 # first study ("pareto", above) is finished and its design is unchanged, so

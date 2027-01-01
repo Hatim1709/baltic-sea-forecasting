@@ -6,7 +6,8 @@ memory is the same as with checkpointing and one forward pass is saved.
 
 Use it today with `--ckpt_policy unroll --ckpt_unroll_steps <T-1>` (label
 `unroll@k<T-1>` in the benchmark runner). The `unroll` policy itself is
-unchanged; making this the default is still a decision to take.
+unchanged on this branch. On `final/njord`, `--ckpt_policy auto` never checkpoints
+the last step.
 
 ## The picture (T=3 steps; F = forward, B = backward, R = recompute)
 
@@ -45,38 +46,38 @@ moment, so one forward pass (R3) is saved at no extra memory.
 
 Every further step kept stored sits in memory at the same time as the others.
 Each one adds one `a` (10.7 GiB) to the peak and saves one forward pass
-(about 570 ms). That is the straight line of partial unroll in `POLICIES.md`;
+(75 to 90 ms at T=6, not compiled). That is the straight line of partial unroll in `POLICIES.md`;
 the last step is the only point on it with a saving but no memory price.
 
 ## What was measured
 
-| GPU, width | T | `unroll` | `unroll@k(T-1)` | saved |
-|---|---|---|---|---|
-| A100, 1024 | 2 | 2,584 ms, 18,734 MiB | 2,008 ms, 18,747 MiB | 576 ms (22%) |
-| A100, 1024 | 6 | 7,708 ms, 18,814 MiB | 7,143 ms, 18,826 MiB | 565 ms (7.3%) |
-| RTX 5060 Ti, 512 | 2 | 2,591 ms, 7,675 MiB | 2,006 ms, 7,685 MiB | 585 ms (22.6%) |
+Time per update and peak memory. The A100 rows are from
+`results/piora_2026-12-24_compiled/` (deterministic mode off), the last row is
+from a quick check on the student cluster (deterministic mode, 2 launches).
 
-(Pareto study, 8 launches; student cluster, 2 launches.) The saving is about
-one step's forward pass (about 570 ms) each time, independent of T, as the
-argument predicts; so the relative gain shrinks as T grows (22% at T=2, 7% at
-T=6). Memory differs by 10 to 13 MiB. The loss matched `off` exactly in the
-student-cluster launches (difference 0.0): nothing is approximated, a step
+| GPU, data, width | T | compiled | `unroll` | `unroll@k(T-1)` | time saved |
+|---|---|---|---|---|---|
+| A100, 1°, 1024 | 2 | no | 647 ms, 14.6 GiB | 570 ms, 14.6 GiB | 12% |
+| A100, 1°, 1024 | 2 | yes | 484 ms, 13.2 GiB | 422 ms, 13.2 GiB | 13% |
+| A100, 1°, 1024 | 6 | no | 1880 ms, 14.7 GiB | 1769 ms, 14.7 GiB | 6% |
+| A100, 1°, 1024 | 6 | yes | 1341 ms, 13.2 GiB | 1296 ms, 13.3 GiB | 3% |
+| A100, 0.25°, 256 | 2 | no | 1727 ms, 33.1 GiB | 1525 ms, 33.4 GiB | 12% |
+| RTX 5060 Ti, 1°, 512 | 2 | no | 2591 ms, 7.5 GiB | 2006 ms, 7.5 GiB | 23% |
+
+One forward pass is saved whatever T is, so the relative gain shrinks as T
+grows. The older study in deterministic mode showed larger gains (22% at T=2, 7%
+at T=6), because that mode makes recomputation more expensive. The loss matched
+`off` exactly in the student-cluster launches: nothing is approximated, a step
 that is not checkpointed is just the normal computation.
-
-Strictly, plain `unroll` uses 12 MiB less at T=6, so the collector still
-lists it as non-dominated; for any practical purpose the two use the same
-memory.
 
 ## Limits
 
 - At T=1 the only step is the last one, so there is nothing to checkpoint:
-  `unroll@k0` is `off`. For T=1 use `internal`, `selective` or the nested
-  policies.
-- It does not combine with `latent`: a last step stored in full needs more
-  than `latent`'s smaller peak, so the stored step would set the peak again.
-  A last step with only its first block (the encoder) checkpointed might
-  work; not built.
-- Measured for plain `unroll` only. With `unroll+internal` the same argument
-  should save one step's recompute, but this was not measured.
+  `unroll@k0` is `off`. For T=1 use `internal` or `latent+internal`.
+- It gains nothing on top of `latent`. A last step stored in full needs more than
+  `latent`'s smaller peak, so the stored step sets the peak again: compiled at
+  T=6, `latent@k5` needs 13.3 GiB like `unroll@k5`, and `latent` 11.7 GiB.
+- With `unroll+internal` the same argument should save one step's recompute.
+  Not measured.
 - On several GPUs the saved forward pass would also save one round of halo
-  exchange; not measured.
+  exchange. Not measured.
